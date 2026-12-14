@@ -1,10 +1,19 @@
-# Techkraft — Movie Booking
+# Techkraft — Concert Booking
 
-Full-stack movie ticket booking app:
+Full-stack concert ticket booking app:
 
 - **frontend/** — React 18 + Vite + TypeScript + Tailwind
 - **backend/** — Express 5 + Prisma 7 + Zod (ESM), PostgreSQL and Redis
 - **compose.yml** — runs everything (frontend, API, migrations, two databases, Redis) with one command
+
+## Features
+
+- **Ticket catalogue & tiers** — every concert seat belongs to a price tier: **VIP $100** (row 1), **Front Row $50** (rows 2–4), **GA $10** (rows 5+). Prices are integer US cents everywhere; a single wallet in USD serves buyers from anywhere.
+- **Availability** — the seat map shows every seat with its tier and price, availability counts per tier, and the seats other users are holding.
+- **Booking** — pick a day and seats, and book them (1–10 seats per request, all-or-nothing). The total is charged to the user's prepaid wallet; cancelling a ticket refunds the price paid.
+- **Seat holds** — selecting seats holds them for **2 minutes** while the user checks out. Other users see held seats as unavailable and their bookings on them are refused; the hold disappears on booking, release or expiry.
+- **No double-booking** — per-seat Redis locks + an `Idempotency-Key` header + a Postgres unique constraint on `(seatId, date)` make it impossible for two users to book the same seat, even under retries. See **[DOUBLE_BOOKING.md](./DOUBLE_BOOKING.md)** for how each layer works and `demo-double-booking.sh` to watch it live.
+- **Shows** — one show per day, always at **8 PM**; only the day is chosen.
 
 ## Requirements
 
@@ -48,18 +57,21 @@ The first run builds three images (frontend, api, migrate) and takes a few minut
 | Backend API | <http://localhost:4000> |
 | API health check | <http://localhost:4000/heartbeat> |
 
-The API routes are mounted under `/v1`: `/v1/movies`, `/v1/users`, `/v1/tickets`.
+The API routes are mounted under `/v1`: `/v1/concerts`, `/v1/users`, `/v1/tickets`.
 
 ### Seeded data
 
-The `migrate` service seeds the database on first run: two roles, two users, and 10 movies with a 10 × 6 seat matrix each. It is idempotent, so restarts do not create duplicates. Seeded users:
+The `migrate` service seeds the database on first run: two roles, five users with wallets, and 10 concerts with a tiered 10 × 6 seat matrix each (row 1 VIP, rows 2–4 Front Row, rows 5+ GA). It is idempotent, so restarts do not create duplicates. Seeded users:
 
-| Email | Role |
-| --- | --- |
-| `john.doe@example.com` | admin |
-| `prabhaw.soti@example.com` | user |
+| Email | Role | Wallet |
+| --- | --- | --- |
+| `john.doe@example.com` | admin | $500 |
+| `prabhaw.soti@example.com` | user | $200 |
+| `alice.walker@example.com` | user | $50 |
+| `bob.miller@example.com` | user | $10 |
+| `charlie.ray@example.com` | user | $2 |
 
-Sign-in takes the email address only — the app has no password field.
+Sign-in takes the email address only — the app has no password field. The wallet is what booking charges: with $2, Charlie can afford nothing but a taste of what saving up feels like.
 
 ## Environment files
 
@@ -145,3 +157,98 @@ The dev server calls `VITE_APP_API_URL` directly, so the backend must be running
 
 Other frontend scripts: `pnpm test`, `pnpm run lint`, `pnpm run check-types`, `pnpm run build`.
 
+## API sketch
+
+```
+GET    /v1/concerts?search=&currentActive=   list concerts
+GET    /v1/concerts/:id                      one concert
+POST   /v1/concerts                          create a concert (with its seat matrix)
+PATCH  /v1/concerts/:id                      update a concert
+DELETE /v1/concerts/:id                      delete a concert
+
+GET    /v1/concerts/:id/seats?date=          seat catalogue: seats (tier + price),
+                                             per-tier availability, heldSeatIds
+POST   /v1/concerts/:id/seats/hold           hold seats for 2 minutes
+DELETE /v1/concerts/:id/seats/hold           release this user's holds
+
+POST   /v1/tickets                           book seats (Idempotency-Key header,
+                                             charges the wallet, 402 on a short one)
+GET    /v1/tickets/mine?email=               the user's tickets
+DELETE /v1/tickets/:id?email=                cancel a ticket (refunds the wallet)
+
+GET    /v1/users/profile?email=              profile incl. wallet balance
+POST   /v1/users/register                    register (wallet starts at $0)
+```
+
+# Preventing double-booking under race conditions
+
+This document explains, and then **demonstrates live**, how the API guarantees that two
+users can never book the same seat for the same show — no matter how their requests
+overlap in time.
+
+## The four layers of defense
+
+Correctness never depends on a single mechanism. Each layer catches the races the
+previous one cannot, and the last layer is the database itself — the one place a
+concurrent writer cannot get past.
+
+### Layer 1 — Durable idempotency claim (stops retried *requests*)
+
+Every booking must send an `Idempotency-Key` header. Before anything else happens,
+the request **claims** that key by inserting a row in `IdempotencyRecord`
+(`@@unique([userId, key])`). The insert is a compare-and-set: if two copies of the
+same request arrive, only one wins the insert — the loser reads the winner's record
+and either replays its result or waits.
+
+- Same key + same body → the original tickets are returned (`200` +
+  `X-Idempotent-Replay: true`). No second booking.
+- Same key + different body → `409` key conflict. A stolen key cannot be reused.
+- The claim is **durable** (Postgres, not Redis): a retry stays safe through a
+  Redis loss, a failover or a restart. It is completed in the same transaction
+  that inserts the tickets, so a crash can never leave sold seats without a
+  record to replay.
+
+
+### Layer 2 — Atomic seat locks (stops racing *users*)
+
+Each seat+show has a Redis lock (`ticket:lock:{concertId:showtime}:seatId`). All
+requested seats are acquired by a single Lua script — Redis runs it without
+interleaving, so either **every** key is free and all are locked, or **nothing** is
+locked and the first blocked seat is reported. That removes both the deadlock risk
+of locking seats one by one and the window in which a request holds some seats
+while waiting for others. A booking that finds a seat locked answers `409` fast
+instead of queueing.
+
+Redis is an optimisation, not a dependency: if it is unreachable or slow, the
+booking proceeds **unlocked** and the database (layer 3) arbitrates — the response
+just carries `X-Booking-Degraded: true` so the mode is observable.
+
+
+### Layer 3 — The database unique constraint (the final arbiter)
+
+`Ticket` carries `@@unique([seatId, date])`: one ticket per seat per show, enforced
+by PostgreSQL itself. Nothing that reaches the database can double-book — not a
+request that skipped Redis, not a lock that expired mid-request, not a bug in any
+upper layer.
+
+The booking write is one transaction with three statements:
+
+1. a **conditional wallet charge** (`UPDATE ... WHERE walletBalance >= total`) — so
+   two bookings racing for the same wallet cannot both spend it, and a short wallet
+   matches nothing and rolls back;
+2. one **multi-row ticket insert** (`createManyAndReturn`) — a duplicate seat aborts
+   the whole statement, so booking ten seats is all-or-nothing;
+3. the **claim completion** (compare-and-set on the idempotency claim).
+
+Any failure at any point rolls back all three: either the wallet was charged and
+every seat is sold, or nothing happened at all.
+
+
+### Layer 4 — Two-minute seat holds (stops the *realistic* race)
+
+The above makes double-booking impossible, but users would still get an ugly `409`
+at the end of a checkout when someone else grabbed the seat seconds earlier. So the
+UI holds every selected seat in Redis for 2 minutes (`ticket:hold:{concertId:show}:seatId`
+→ userId, TTL 120 s). Other users see held seats as unavailable, and a booking on
+another user's held seat is refused with `409` until the hold expires or is
+released. Re-holding refreshes the timer; a successful booking releases the holds.

@@ -41,11 +41,12 @@ export const useCancelTicket = ({
 
   return useMutation({
     onSuccess: (...args) => {
-      // The seat is free again for that showtime.
+      // The seat is free again and the price was refunded to the wallet.
       queryClient.invalidateQueries({ queryKey: ['my-tickets'] });
-      queryClient.invalidateQueries({ queryKey: ['movie'] });
-      queryClient.invalidateQueries({ queryKey: ['movies'] });
-      queryClient.invalidateQueries({ queryKey: ['movie-seats'] });
+      queryClient.invalidateQueries({ queryKey: ['concert'] });
+      queryClient.invalidateQueries({ queryKey: ['concerts'] });
+      queryClient.invalidateQueries({ queryKey: ['concert-seats'] });
+      queryClient.invalidateQueries({ queryKey: ['authenticated-user'] });
       onSuccess?.(...args);
     },
     ...restConfig,

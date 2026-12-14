@@ -1,4 +1,4 @@
-import { Clapperboard, LogOut } from 'lucide-react';
+import { LogOut, Music2 } from 'lucide-react';
 import * as React from 'react';
 import { NavLink } from 'react-router';
 
@@ -13,7 +13,7 @@ type AppLayoutProps = {
 };
 
 const navItems = [
-  { label: 'Movies', to: paths.home.getHref() },
+  { label: 'Concerts', to: paths.home.getHref() },
   { label: 'My tickets', to: paths.tickets.getHref() },
   { label: 'Profile', to: paths.users.getHref() },
 ];
@@ -38,8 +38,8 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
             to={paths.home.getHref()}
             className="flex items-center gap-2 font-semibold text-gray-900"
           >
-            <Clapperboard className="size-5 text-blue-600" aria-hidden="true" />
-            Movie Booking
+            <Music2 className="size-5 text-blue-600" aria-hidden="true" />
+            Concert Booking
           </Link>
 
           <div className="ml-auto flex items-center gap-2 sm:order-last">
@@ -97,7 +97,7 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
       <main className="flex-1">{children}</main>
 
       <footer className="border-t bg-white py-4 text-center text-sm text-gray-500">
-        Movie Booking
+        Concert Booking
       </footer>
     </div>
   );

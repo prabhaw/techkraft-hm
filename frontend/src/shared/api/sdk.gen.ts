@@ -15,18 +15,18 @@ import type {
   CancelTicketData,
   CancelTicketErrors,
   CancelTicketResponses,
-  CreateMovieData,
-  CreateMovieErrors,
-  CreateMovieResponses,
-  DeleteMovieData,
-  DeleteMovieErrors,
-  DeleteMovieResponses,
+  CreateConcertData,
+  CreateConcertErrors,
+  CreateConcertResponses,
+  DeleteConcertData,
+  DeleteConcertErrors,
+  DeleteConcertResponses,
+  GetConcertByIdData,
+  GetConcertByIdErrors,
+  GetConcertByIdResponses,
   GetHeartbeatData,
   GetHeartbeatErrors,
   GetHeartbeatResponses,
-  GetMovieByIdData,
-  GetMovieByIdErrors,
-  GetMovieByIdResponses,
   GetMyTicketsData,
   GetMyTicketsErrors,
   GetMyTicketsResponses,
@@ -42,18 +42,24 @@ import type {
   GetUserProfileData,
   GetUserProfileErrors,
   GetUserProfileResponses,
-  ListMoviesData,
-  ListMovieSeatsData,
-  ListMovieSeatsErrors,
-  ListMovieSeatsResponses,
-  ListMoviesErrors,
-  ListMoviesResponses,
+  HoldConcertSeatsData,
+  HoldConcertSeatsErrors,
+  HoldConcertSeatsResponses,
+  ListConcertsData,
+  ListConcertSeatsData,
+  ListConcertSeatsErrors,
+  ListConcertSeatsResponses,
+  ListConcertsErrors,
+  ListConcertsResponses,
   RegisterUserData,
   RegisterUserErrors,
   RegisterUserResponses,
-  UpdateMovieData,
-  UpdateMovieErrors,
-  UpdateMovieResponses,
+  ReleaseConcertSeatHoldsData,
+  ReleaseConcertSeatHoldsErrors,
+  ReleaseConcertSeatHoldsResponses,
+  UpdateConcertData,
+  UpdateConcertErrors,
+  UpdateConcertResponses,
 } from './types.gen';
 
 export type Options<
@@ -117,7 +123,7 @@ export const getUserHeartbeat = <ThrowOnError extends boolean = false>(
 /**
  * Register a new user
  *
- * Creates a user and returns the created profile. Rate limited (register limiter: 10 attempts / 15 minutes).
+ * Creates a user (wallet balance starts at $0.00) and returns the created profile. Rate limited (register limiter: 10 attempts / 15 minutes).
  */
 export const registerUser = <ThrowOnError extends boolean = false>(
   options: Options<RegisterUserData, ThrowOnError>,
@@ -148,33 +154,33 @@ export const getUserProfile = <ThrowOnError extends boolean = false>(
   >({ url: '/v1/users/profile', ...options });
 
 /**
- * List movies
+ * List concerts
  *
- * Returns movies newest first, each with seat and ticket counts.
+ * Returns concerts newest first, each with seat and ticket counts.
  */
-export const listMovies = <ThrowOnError extends boolean = false>(
-  options?: Options<ListMoviesData, ThrowOnError>,
-): RequestResult<ListMoviesResponses, ListMoviesErrors, ThrowOnError> =>
+export const listConcerts = <ThrowOnError extends boolean = false>(
+  options?: Options<ListConcertsData, ThrowOnError>,
+): RequestResult<ListConcertsResponses, ListConcertsErrors, ThrowOnError> =>
   (options?.client ?? client).get<
-    ListMoviesResponses,
-    ListMoviesErrors,
+    ListConcertsResponses,
+    ListConcertsErrors,
     ThrowOnError
-  >({ url: '/v1/movies', ...options });
+  >({ url: '/v1/concerts', ...options });
 
 /**
- * Create a movie
+ * Create a concert
  *
- * Creates the movie together with its 10x6 seat matrix (60 seats).
+ * Creates the concert together with its 10x6 seat matrix (60 seats, tiered by row).
  */
-export const createMovie = <ThrowOnError extends boolean = false>(
-  options: Options<CreateMovieData, ThrowOnError>,
-): RequestResult<CreateMovieResponses, CreateMovieErrors, ThrowOnError> =>
+export const createConcert = <ThrowOnError extends boolean = false>(
+  options: Options<CreateConcertData, ThrowOnError>,
+): RequestResult<CreateConcertResponses, CreateConcertErrors, ThrowOnError> =>
   (options.client ?? client).post<
-    CreateMovieResponses,
-    CreateMovieErrors,
+    CreateConcertResponses,
+    CreateConcertErrors,
     ThrowOnError
   >({
-    url: '/v1/movies',
+    url: '/v1/concerts',
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -183,45 +189,45 @@ export const createMovie = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Delete a movie
+ * Delete a concert
  *
- * A movie that already has tickets cannot be deleted.
+ * A concert that already has tickets cannot be deleted.
  */
-export const deleteMovie = <ThrowOnError extends boolean = false>(
-  options: Options<DeleteMovieData, ThrowOnError>,
-): RequestResult<DeleteMovieResponses, DeleteMovieErrors, ThrowOnError> =>
+export const deleteConcert = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteConcertData, ThrowOnError>,
+): RequestResult<DeleteConcertResponses, DeleteConcertErrors, ThrowOnError> =>
   (options.client ?? client).delete<
-    DeleteMovieResponses,
-    DeleteMovieErrors,
+    DeleteConcertResponses,
+    DeleteConcertErrors,
     ThrowOnError
-  >({ url: '/v1/movies/{id}', ...options });
+  >({ url: '/v1/concerts/{id}', ...options });
 
 /**
- * Get one movie
+ * Get one concert
  */
-export const getMovieById = <ThrowOnError extends boolean = false>(
-  options: Options<GetMovieByIdData, ThrowOnError>,
-): RequestResult<GetMovieByIdResponses, GetMovieByIdErrors, ThrowOnError> =>
+export const getConcertById = <ThrowOnError extends boolean = false>(
+  options: Options<GetConcertByIdData, ThrowOnError>,
+): RequestResult<GetConcertByIdResponses, GetConcertByIdErrors, ThrowOnError> =>
   (options.client ?? client).get<
-    GetMovieByIdResponses,
-    GetMovieByIdErrors,
+    GetConcertByIdResponses,
+    GetConcertByIdErrors,
     ThrowOnError
-  >({ url: '/v1/movies/{id}', ...options });
+  >({ url: '/v1/concerts/{id}', ...options });
 
 /**
- * Partially update a movie
+ * Partially update a concert
  *
  * At least one field must be provided.
  */
-export const updateMovie = <ThrowOnError extends boolean = false>(
-  options: Options<UpdateMovieData, ThrowOnError>,
-): RequestResult<UpdateMovieResponses, UpdateMovieErrors, ThrowOnError> =>
+export const updateConcert = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateConcertData, ThrowOnError>,
+): RequestResult<UpdateConcertResponses, UpdateConcertErrors, ThrowOnError> =>
   (options.client ?? client).patch<
-    UpdateMovieResponses,
-    UpdateMovieErrors,
+    UpdateConcertResponses,
+    UpdateConcertErrors,
     ThrowOnError
   >({
-    url: '/v1/movies/{id}',
+    url: '/v1/concerts/{id}',
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -230,30 +236,88 @@ export const updateMovie = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * List a movie's seats
+ * The concert's ticket catalogue
  *
- * Returns the movie's seat matrix (10 rows x 6 columns), ordered by row then column. When `date` is given, each seat also says whether it is already booked for that showtime; use the same date value you will send when booking.
+ * Returns the concert's seat matrix (10 rows x 6 columns), ordered by row then column, with each seat's tier and price, plus availability counts per tier. When `date` is given, each seat also says whether it is already booked for that show and `heldSeatIds` lists the seats other users are holding right now; use the same date value you will send when booking.
  */
-export const listMovieSeats = <ThrowOnError extends boolean = false>(
-  options: Options<ListMovieSeatsData, ThrowOnError>,
-): RequestResult<ListMovieSeatsResponses, ListMovieSeatsErrors, ThrowOnError> =>
+export const listConcertSeats = <ThrowOnError extends boolean = false>(
+  options: Options<ListConcertSeatsData, ThrowOnError>,
+): RequestResult<
+  ListConcertSeatsResponses,
+  ListConcertSeatsErrors,
+  ThrowOnError
+> =>
   (options.client ?? client).get<
-    ListMovieSeatsResponses,
-    ListMovieSeatsErrors,
+    ListConcertSeatsResponses,
+    ListConcertSeatsErrors,
     ThrowOnError
-  >({ url: '/v1/movies/{id}/seats', ...options });
+  >({ url: '/v1/concerts/{id}/seats', ...options });
 
 /**
- * Book one or more seats for a showtime
+ * Release this user's seat holds
  *
- * Books one or more seats for the user identified by `email` in the body.
+ * Releases the holds the user (identified by `email`) has on the given seats — the checkout was abandoned or the selection changed. Only the holds that still existed are reported as released.
+ */
+export const releaseConcertSeatHolds = <ThrowOnError extends boolean = false>(
+  options: Options<ReleaseConcertSeatHoldsData, ThrowOnError>,
+): RequestResult<
+  ReleaseConcertSeatHoldsResponses,
+  ReleaseConcertSeatHoldsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    ReleaseConcertSeatHoldsResponses,
+    ReleaseConcertSeatHoldsErrors,
+    ThrowOnError
+  >({
+    url: '/v1/concerts/{id}/seats/hold',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Hold seats for 2 minutes
+ *
+ * Holds every seat in the body for the user identified by `email`, all-or-nothing, for a fixed 2-minute TTL. Other users see held seats as unavailable and their bookings on them are refused. Re-holding seats the caller already holds refreshes their expiry — the UI calls this every time the selection changes.
+ */
+export const holdConcertSeats = <ThrowOnError extends boolean = false>(
+  options: Options<HoldConcertSeatsData, ThrowOnError>,
+): RequestResult<
+  HoldConcertSeatsResponses,
+  HoldConcertSeatsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    HoldConcertSeatsResponses,
+    HoldConcertSeatsErrors,
+    ThrowOnError
+  >({
+    url: '/v1/concerts/{id}/seats/hold',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Book one or more seats for a show
+ *
+ * Books one or more seats for the user identified by `email` in the body, charging the total price to their prepaid wallet.
  *
  * Send `seatIds` with one to ten seats, or the legacy single `seatId` — not both. The booking is **all-or-nothing**: if any seat is unavailable, none is booked and the `409` response lists the conflicting seats in `error.conflictingSeatIds`. `data` is an array of tickets for `seatIds` requests and a single ticket for `seatId` requests.
  *
  * **Concurrency & idempotency**
  * - The `Idempotency-Key` header is **required**. A retry with the same key and body returns the original tickets (`200` + `X-Idempotent-Replay: true`) instead of creating duplicates; the same key with a different body is a `409`.
- * - Redis locks per seat+showtime, acquired in a stable order, ensure two users racing for overlapping seats cannot both succeed; the loser receives `409`.
+ * - Redis locks per seat+show, acquired in a stable order, ensure two users racing for overlapping seats cannot both succeed; the loser receives `409`.
+ * - A seat another user is holding (2-minute checkout hold) is refused with `409` until the hold expires or is released.
  * - A Postgres unique constraint on `(seatId, date)` is the final guard against double-booking, and every seat of a booking is created in a single transaction.
+ *
+ * **Wallet**
+ * - The total price of the seats (by tier) is charged atomically with the booking; a wallet that cannot cover it answers `402` with `error: { totalCents, walletBalanceCents }` and nothing is sold.
  *
  * Try sending the same request twice concurrently, or overlapping seats from two users, to observe exactly one `201`.
  */
@@ -276,7 +340,7 @@ export const bookTicket = <ThrowOnError extends boolean = false>(
 /**
  * List a user's tickets
  *
- * Returns the tickets of the user identified by `email`, in showtime order.
+ * Returns the tickets of the user identified by `email`, in show order.
  */
 export const getMyTickets = <ThrowOnError extends boolean = false>(
   options: Options<GetMyTicketsData, ThrowOnError>,
@@ -290,7 +354,7 @@ export const getMyTickets = <ThrowOnError extends boolean = false>(
 /**
  * Cancel a ticket
  *
- * Deletes the ticket, freeing the seat for that showtime. The ticket must belong to the user identified by `email`.
+ * Deletes the ticket, freeing the seat for that show and refunding the price paid to the owner's wallet. The ticket must belong to the user identified by `email`.
  */
 export const cancelTicket = <ThrowOnError extends boolean = false>(
   options: Options<CancelTicketData, ThrowOnError>,

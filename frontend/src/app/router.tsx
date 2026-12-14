@@ -31,8 +31,8 @@ export const createAppRouter = (queryClient: QueryClient) =>
           lazy: () => import('./routes/landing').then(convert(queryClient)),
         },
         {
-          path: paths.movie.path,
-          lazy: () => import('./routes/movie').then(convert(queryClient)),
+          path: paths.concert.path,
+          lazy: () => import('./routes/concert').then(convert(queryClient)),
         },
         {
           path: paths.tickets.path,

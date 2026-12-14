@@ -16,8 +16,8 @@ export const MAX_SEATS_PER_BOOKING = 10;
 
 export const bookTicketInputSchema = z.object({
   email: emailSchema,
-  /** The showtime, as the ISO string sent to the API. */
-  date: z.string().min(1, 'Choose a showtime'),
+  /** The show date, as the ISO string sent to the API. */
+  date: z.string().min(1, 'Choose a show day'),
   seatIds: z
     .array(z.string().min(1))
     .min(1, 'Choose a seat')
@@ -30,15 +30,15 @@ export const bookTicketInputSchema = z.object({
 export type BookTicketInput = z.infer<typeof bookTicketInputSchema>;
 
 export type BookTicketVariables = BookTicketInput & {
-  movieId: string;
+  concertId: string;
 };
 
 export const bookSeats = async (
-  { movieId, ...input }: BookTicketVariables,
+  { concertId, ...input }: BookTicketVariables,
   idempotencyKey: string,
 ): Promise<Ticket[]> => {
   const { data, error, response } = await bookTicket({
-    body: { ...input, movieId },
+    body: { ...input, concertId },
     headers: { 'Idempotency-Key': idempotencyKey },
   });
 
@@ -67,11 +67,14 @@ export const useBookSeats = ({ mutationConfig }: UseBookSeatsOptions = {}) => {
 
   return useMutation({
     onSuccess: (...args) => {
-      // A booking changes which seats are free and which tickets exist.
-      queryClient.invalidateQueries({ queryKey: ['movie-seats'] });
-      queryClient.invalidateQueries({ queryKey: ['movie'] });
-      queryClient.invalidateQueries({ queryKey: ['movies'] });
+      // A booking changes which seats are free, which tickets exist and how
+      // much wallet is left.
+      queryClient.invalidateQueries({ queryKey: ['concert-seats'] });
+      queryClient.invalidateQueries({ queryKey: ['concert'] });
+      queryClient.invalidateQueries({ queryKey: ['concerts'] });
       queryClient.invalidateQueries({ queryKey: ['my-tickets'] });
+      // The wallet was charged — the signed-in profile is stale.
+      queryClient.invalidateQueries({ queryKey: ['authenticated-user'] });
       onSuccess?.(...args);
     },
     onError: (...args) => {
@@ -84,7 +87,7 @@ export const useBookSeats = ({ mutationConfig }: UseBookSeatsOptions = {}) => {
       // The booking is all-or-nothing, so a conflict leaves the seats that
       // were taken meanwhile looking free until they are loaded again.
       if (args[0] instanceof ApiError && args[0].status === 409) {
-        queryClient.invalidateQueries({ queryKey: ['movie-seats'] });
+        queryClient.invalidateQueries({ queryKey: ['concert-seats'] });
       }
 
       onError?.(...args);

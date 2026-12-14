@@ -22,6 +22,9 @@ model User {
   // role can be renamed or deactivated without touching user rows.
   roleId    String?
   active    Boolean  @default(true)
+  // Prepaid balance in cents (USD). Booking deducts from it; cancelling a
+  // ticket refunds the price the ticket was bought at.
+  walletBalance Int  @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   tickets   Ticket[]
@@ -38,9 +41,17 @@ model Roles {
   user   User[]
 }
 
-model Movie {
+// Ticket tiers — a seat's tier decides its price (see TICKET_TIERS in
+// backend/src/constants/config.constants.ts).
+enum TicketTier {
+  VIP
+  FRONT_ROW
+  GA
+}
+
+model Concert {
   id            String            @id @default(uuid())
-  // Unique so a movie is not created twice — lets the seed upsert on name.
+  // Unique so a concert is not created twice — lets the seed upsert on name.
   name          String            @unique
   start         DateTime?         @db.Date
   currentActive Boolean
@@ -51,14 +62,16 @@ model Movie {
 }
 
 model SeatArrangement {
-  id      String   @id @default(uuid())
-  row     Int
-  col     Int
-  movieId String?
-  movie   Movie?   @relation(fields: [movieId], references: [id])
-  tickets Ticket[]
+  id        String      @id @default(uuid())
+  row       Int
+  col       Int
+  // Price tier of the seat: row 1 is VIP, rows 2-4 are Front Row, the rest GA.
+  tier      TicketTier  @default(GA)
+  concertId String?
+  concert   Concert?    @relation(fields: [concertId], references: [id])
+  tickets   Ticket[]
 
-  @@unique([movieId, row, col])
+  @@unique([concertId, row, col])
 }
 
 /// Durable idempotency records for booking requests — one row per
@@ -97,6 +110,8 @@ model IdempotencyRecord {
 
 model Ticket {
   id        String   @id @default(uuid())
+  // The showtime. Only the date part is chosen by the user — the time is
+  // always 8 PM, so one concert has exactly one show per day.
   date      DateTime
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -104,14 +119,27 @@ model Ticket {
   userId String
   user   User   @relation(fields: [userId], references: [id])
 
-  movieId String
-  movie   Movie  @relation(fields: [movieId], references: [id])
+  concertId String
+  concert   Concert @relation(fields: [concertId], references: [id])
 
   seatId String
   seat   SeatArrangement @relation(fields: [seatId], references: [id], onDelete: Cascade)
 
-  // One ticket per seat per showtime — the database-level guard that makes
-  // double-booking impossible even if the Redis lock is bypassed or fails.
+  // Price tier snapshot — what the seat was worth when it was booked.
+  tier       TicketTier
+  // Price actually paid, in cents (USD). Stored per ticket so a later tier
+  // price change never rewrites history and refunds stay exact.
+  priceCents Int
+
+  // One ticket per seat per showtime — the FINAL guard against double-booking.
+  //
+  // Layers above (idempotency claims, Redis seat locks, 2-minute holds) narrow
+  // the races, but this constraint is what makes double-booking impossible:
+  // whatever path two concurrent bookings take, only one INSERT for the same
+  // (seatId, date) can ever succeed. The losing transaction rolls back in
+  // full — the wallet charge included — so a lost race never leaves a
+  // half-booked cart or a charged wallet behind.
+  // See DOUBLE_BOOKING.md for a live demonstration.
   @@unique([seatId, date])
   @@index([userId, date])
 }

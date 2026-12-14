@@ -1,7 +1,7 @@
 import { default as dayjs } from 'dayjs';
 
 import {
-  createMovie,
+  createConcert,
   createUser,
   db,
   renderApp,
@@ -13,27 +13,28 @@ import { TicketsList } from '../tickets-list';
 
 const bookTicket = (
   userId: string,
-  movieId: string,
+  concertId: string,
   seatIndex: number,
   date: string,
 ) =>
   db.addTicket({
     userId,
-    movieId,
-    seatId: db.getSeats(movieId)[seatIndex].id,
+    concertId,
+    seatId: db.getSeats(concertId)[seatIndex].id,
     date,
   });
 
-test('should list the tickets of an email and cancel one', async () => {
-  const user = await createUser();
-  const movie = await createMovie({ name: 'Dune' });
-  const showtime = dayjs().add(1, 'day').hour(18).toISOString();
-  bookTicket(user.id, movie.id, 1, showtime);
+test('should list the tickets of an email and cancel one, refunding the wallet', async () => {
+  const user = await createUser({ walletBalance: 0 });
+  const concert = await createConcert({ name: 'Neon Skyline Tour' });
+  const show = dayjs().add(1, 'day').hour(20).toISOString();
+  bookTicket(user.id, concert.id, 1, show);
 
   await renderApp(<TicketsList email={user.email} />);
 
-  expect(await screen.findByText('Dune')).toBeInTheDocument();
-  expect(screen.getByText('Row 1, Seat 2')).toBeInTheDocument();
+  expect(await screen.findByText('Neon Skyline Tour')).toBeInTheDocument();
+  expect(screen.getByText(/Row 1, Seat 2/)).toBeInTheDocument();
+  expect(screen.getByText(/paid \$100\.00/)).toBeInTheDocument();
   expect(
     screen.getByRole('heading', { name: 'Upcoming (1)' }),
   ).toBeInTheDocument();
@@ -43,13 +44,15 @@ test('should list the tickets of an email and cancel one', async () => {
 
   await screen.findByText('No tickets booked with this email yet.');
   expect(db.getTicketsByUserId(user.id)).toHaveLength(0);
+  // The paid price went back to the wallet.
+  expect(db.findUserById(user.id)?.walletBalance).toBe(10_000);
 });
 
-test('should separate past showtimes from upcoming ones', async () => {
+test('should separate past shows from upcoming ones', async () => {
   const user = await createUser();
-  const movie = await createMovie({ name: 'Dune' });
-  bookTicket(user.id, movie.id, 0, dayjs().subtract(2, 'day').toISOString());
-  bookTicket(user.id, movie.id, 1, dayjs().add(2, 'day').toISOString());
+  const concert = await createConcert({ name: 'Neon Skyline Tour' });
+  bookTicket(user.id, concert.id, 0, dayjs().subtract(2, 'day').toISOString());
+  bookTicket(user.id, concert.id, 1, dayjs().add(2, 'day').toISOString());
 
   await renderApp(<TicketsList email={user.email} />);
 

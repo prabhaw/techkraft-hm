@@ -73,7 +73,7 @@ export const TicketsList = ({ email }: TicketsListProps) => {
           to={paths.home.getHref()}
           className={buttonVariants({ className: 'mt-4' })}
         >
-          Browse movies
+          Browse concerts
         </Link>
       </div>
     );

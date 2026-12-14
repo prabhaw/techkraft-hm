@@ -32,9 +32,9 @@ export const paths = {
     },
   },
 
-  movie: {
-    path: '/movies/:movieId',
-    getHref: (id: string) => `/movies/${id}`,
+  concert: {
+    path: '/concerts/:concertId',
+    getHref: (id: string) => `/concerts/${id}`,
   },
 
   tickets: {

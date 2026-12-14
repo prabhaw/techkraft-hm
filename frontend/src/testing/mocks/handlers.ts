@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw';
 
 import type {
   BookTicketRequest,
+  HoldSeatsRequest,
   RegisterRequest,
 } from '@/shared/api/types.gen';
 
@@ -54,6 +55,7 @@ export const handlers = [
       firstName,
       lastName: lastName ?? null,
       email,
+      walletBalance: 0,
     });
 
     return json(
@@ -62,39 +64,39 @@ export const handlers = [
     );
   }),
 
-  http.get('*/v1/movies', ({ request }) => {
+  http.get('*/v1/concerts', ({ request }) => {
     const search = query(request).get('search')?.toLowerCase();
     const currentActive = query(request).get('currentActive');
-    const movies = db.getMovies().filter((movie) => {
+    const concerts = db.getConcerts().filter((concert) => {
       const matchesSearch =
-        !search || movie.name.toLowerCase().includes(search);
+        !search || concert.name.toLowerCase().includes(search);
       const matchesActive =
         currentActive === null ||
-        movie.currentActive === (currentActive === 'true');
+        concert.currentActive === (currentActive === 'true');
 
       return matchesSearch && matchesActive;
     });
 
-    return json({ success: true, message: 'Movies found', data: movies });
+    return json({ success: true, message: 'Concerts found', data: concerts });
   }),
 
-  http.get('*/v1/movies/:id', ({ params }) => {
-    const movie = db.findMovie(String(params.id));
+  http.get('*/v1/concerts/:id', ({ params }) => {
+    const concert = db.findConcert(String(params.id));
 
-    return movie
-      ? json({ success: true, message: 'Movie found', data: movie })
-      : fail('Movie not found', 404);
+    return concert
+      ? json({ success: true, message: 'Concert found', data: concert })
+      : fail('Concert not found', 404);
   }),
 
-  http.get('*/v1/movies/:id/seats', ({ params, request }) => {
-    const movieId = String(params.id);
+  http.get('*/v1/concerts/:id/seats', ({ params, request }) => {
+    const concertId = String(params.id);
     const date = query(request).get('date');
 
-    if (!db.findMovie(movieId)) {
-      return fail('Movie not found', 404);
+    if (!db.findConcert(concertId)) {
+      return fail('Concert not found', 404);
     }
 
-    const seats = db.getSeats(movieId).map((seat) =>
+    const seats = db.getSeats(concertId).map((seat) =>
       date
         ? {
             ...seat,
@@ -103,7 +105,99 @@ export const handlers = [
         : seat,
     );
 
-    return json({ success: true, message: 'Seats found', data: seats });
+    return json({
+      success: true,
+      message: 'Seats found',
+      data: {
+        seats,
+        tiers: db.tierAvailability(concertId, date ?? undefined),
+        ...(date ? { heldSeatIds: db.listHeldSeatIds(concertId, date) } : {}),
+      },
+    });
+  }),
+
+  http.post('*/v1/concerts/:id/seats/hold', async ({ params, request }) => {
+    const concertId = String(params.id);
+    const { email, seatIds, date } = (await request.json()) as HoldSeatsRequest;
+    const user = db.findUserByEmail(email);
+
+    if (!user) {
+      return fail('User not found', 404);
+    }
+
+    if (!seatIds.every((id) => db.findSeat(concertId, id))) {
+      return fail('Seat not found for this concert', 404);
+    }
+
+    const booked = seatIds.filter((id) => db.findTicketBySeatAndDate(id, date));
+    if (booked.length > 0) {
+      return json(
+        {
+          success: false,
+          message: 'One or more seats are already booked for this showtime',
+          error: { conflictingSeatIds: booked },
+        },
+        409,
+      );
+    }
+
+    // A seat held by another user blocks the whole call, all-or-nothing.
+    const heldByOthers = seatIds.filter((id) => {
+      const hold = db.getHold(concertId, date, id);
+
+      return hold !== undefined && hold.userId !== user.id;
+    });
+
+    if (heldByOthers.length > 0) {
+      return json(
+        {
+          success: false,
+          message: 'One or more seats are currently held by another user',
+          error: { conflictingSeatIds: heldByOthers },
+        },
+        409,
+      );
+    }
+
+    for (const seatId of seatIds) {
+      db.setHold(concertId, date, seatId, user.id);
+    }
+
+    return json({
+      success: true,
+      message: 'Seats held successfully',
+      data: {
+        heldSeatIds: seatIds,
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      },
+    });
+  }),
+
+  http.delete('*/v1/concerts/:id/seats/hold', async ({ params, request }) => {
+    const concertId = String(params.id);
+    const { email, seatIds, date } = (await request.json()) as HoldSeatsRequest;
+    const user = db.findUserByEmail(email);
+
+    if (!user) {
+      return fail('User not found', 404);
+    }
+
+    const releasedSeatIds = seatIds.filter((id) => {
+      const hold = db.getHold(concertId, date, id);
+
+      if (!hold || hold.userId !== user.id) {
+        return false;
+      }
+
+      db.releaseHold(concertId, date, id);
+      return true;
+    });
+
+    return json({
+      success: true,
+      message: 'Seat holds released successfully',
+      data: { releasedSeatIds },
+    });
   }),
 
   http.post('*/v1/tickets', async ({ request }) => {
@@ -111,7 +205,7 @@ export const handlers = [
       return fail('Idempotency-Key header is required', 400);
     }
 
-    const { email, movieId, seatId, seatIds, date } =
+    const { email, concertId, seatId, seatIds, date } =
       (await request.json()) as BookTicketRequest;
     // `seatIds` books several seats together; `seatId` is the legacy
     // single-seat shape, which is answered with a single ticket.
@@ -124,19 +218,22 @@ export const handlers = [
 
     if (
       requestedSeatIds.length === 0 ||
-      !requestedSeatIds.every((id) => db.findSeat(movieId, id))
+      !requestedSeatIds.every((id) => db.findSeat(concertId, id))
     ) {
-      return fail('Seat not found for this movie', 404);
+      return fail('Seat not found for this concert', 404);
     }
 
-    if (!db.findMovie(movieId)?.currentActive) {
-      return fail('Movie is not active for booking', 409);
+    if (!db.findConcert(concertId)?.currentActive) {
+      return fail('Concert is not active for booking', 409);
     }
 
     // All or nothing: one taken seat means none of them is booked.
-    const conflictingSeatIds = requestedSeatIds.filter((id) =>
-      db.findTicketBySeatAndDate(id, date),
-    );
+    const conflictingSeatIds = requestedSeatIds.filter((id) => {
+      const booked = Boolean(db.findTicketBySeatAndDate(id, date));
+      const hold = db.getHold(concertId, date, id);
+
+      return booked || (hold !== undefined && hold.userId !== user.id);
+    });
 
     if (conflictingSeatIds.length > 0) {
       return json(
@@ -151,9 +248,32 @@ export const handlers = [
       );
     }
 
-    const tickets = requestedSeatIds.map((id) =>
-      db.addTicket({ userId: user.id, movieId, seatId: id, date }),
+    // The wallet has to cover the total, exactly like the API's conditional
+    // charge does.
+    const totalCents = requestedSeatIds.reduce(
+      (sum, id) => sum + (db.findSeat(concertId, id)?.priceCents ?? 0),
+      0,
     );
+
+    if (!db.chargeWallet(user.id, totalCents)) {
+      return json(
+        {
+          success: false,
+          message: 'Insufficient wallet balance',
+          error: { totalCents, walletBalanceCents: user.walletBalance },
+        },
+        402,
+      );
+    }
+
+    const tickets = requestedSeatIds.map((id) =>
+      db.addTicket({ userId: user.id, concertId, seatId: id, date }),
+    );
+
+    // The seats are sold — the buyer's holds on them are moot.
+    for (const seatId of requestedSeatIds) {
+      db.releaseHold(concertId, date, seatId);
+    }
 
     return json(
       {
@@ -197,6 +317,8 @@ export const handlers = [
     }
 
     db.removeTicket(ticket.id);
+    // The price paid goes back to the wallet, as the API's refund does.
+    db.refundWallet(user.id, ticket.priceCents);
 
     return json({
       success: true,

@@ -16,7 +16,7 @@ const NotFoundRoute = () => {
           replace
           className={buttonVariants({ className: 'mt-6' })}
         >
-          Go to movies
+          Go to concerts
         </Link>
       </div>
     </AppLayout>

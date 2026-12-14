@@ -15,6 +15,8 @@ export class UserRepository {
         firstName: true,
         lastName: true,
         email: true,
+        // Prepaid balance in USD cents — the booking flow charges it.
+        walletBalance: true,
       },
     });
   }
@@ -27,6 +29,7 @@ export class UserRepository {
         firstName: true,
         lastName: true,
         email: true,
+        walletBalance: true,
       },
     });
   }

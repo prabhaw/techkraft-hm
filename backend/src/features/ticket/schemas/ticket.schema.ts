@@ -15,7 +15,7 @@ export const bookTicketSchema = z
       .string()
       .email({ message: 'Invalid email format' })
       .nonempty({ message: 'email is required' }),
-    movieId: z.string().nonempty({ message: 'movieId is required' }),
+    concertId: z.string().nonempty({ message: 'concertId is required' }),
     seatId: z.string().nonempty({ message: 'seatId is required' }).optional(),
     seatIds: z
       .array(z.string().nonempty({ message: 'seatIds must not contain empty values' }))
@@ -24,7 +24,8 @@ export const bookTicketSchema = z
         message: `seatIds must contain at most ${TICKET_BOOKING.MAX_SEATS_PER_BOOKING} seats`,
       })
       .optional(),
-    // JSON bodies carry dates as strings; coerce accepts ISO date strings.
+    // The show's date. A concert has a single 8 PM show per day, so the date
+    // alone identifies the showtime. JSON bodies carry it as a string.
     date: z.coerce.date({ message: 'date must be a valid date' }),
   })
   .superRefine((data, ctx) => {
@@ -59,6 +60,23 @@ export const bookTicketSchema = z
     seatIds: seatIds ?? [seatId as string],
     legacySingleSeat: seatId !== undefined,
   }));
+
+// Hold/release schema — the same selection the booking will send, identified
+// by email. Holds live for a fixed TTL (see SEAT_HOLD), so there is nothing
+// to configure per call.
+export const holdSeatsSchema = z.object({
+  email: z
+    .string()
+    .email({ message: 'Invalid email format' })
+    .nonempty({ message: 'email is required' }),
+  seatIds: z
+    .array(z.string().nonempty({ message: 'seatIds must not contain empty values' }))
+    .min(1, { message: 'seatIds must contain at least one seat' })
+    .max(TICKET_BOOKING.MAX_SEATS_PER_BOOKING, {
+      message: `seatIds must contain at most ${TICKET_BOOKING.MAX_SEATS_PER_BOOKING} seats`,
+    }),
+  date: z.coerce.date({ message: 'date must be a valid date' }),
+});
 
 // Query schema for endpoints that identify the user by email.
 export const emailQuerySchema = z.object({

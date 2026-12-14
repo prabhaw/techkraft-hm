@@ -1,4 +1,4 @@
-import { Clapperboard } from 'lucide-react';
+import { Music2 } from 'lucide-react';
 import * as React from 'react';
 import { useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -37,11 +37,8 @@ export const AuthLayout = ({ children, title }: LayoutProps) => {
               className="flex items-center gap-2 font-semibold text-gray-900"
               to={paths.home.getHref()}
             >
-              <Clapperboard
-                className="size-7 text-blue-600"
-                aria-hidden="true"
-              />
-              Movie Booking
+              <Music2 className="size-7 text-blue-600" aria-hidden="true" />
+              Concert Booking
             </Link>
           </div>
 
