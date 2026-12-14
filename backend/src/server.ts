@@ -1,6 +1,8 @@
 import { Server as HttpServer } from 'http';
-import { app } from './app.js';
+
+import { app } from './app';
 import { env } from './config/env-config';
+import { PrismaService } from './config/prisma.config';
 import { logger } from './middleware/pino-logger';
 
 const SHUTDOWN_TIMEOUT_MS = 10000;
@@ -8,9 +10,11 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
 class Server {
   private readonly port: number;
   private serverInstance: HttpServer | undefined;
+  private readonly prisma: PrismaService;
 
   constructor(port: number) {
     this.port = port;
+    this.prisma = PrismaService.getInstance();
   }
 
   // Start the server
@@ -35,6 +39,7 @@ class Server {
         logger.info('No new requests are being accepted.');
 
         try {
+          await this.closeDBConnection();
           logger.info('All connections closed, shutting down...');
           process.exit(0); // Successful exit
         } catch (err) {
@@ -54,6 +59,17 @@ class Server {
     }
   }
 
+  // Close database connection
+  private async closeDBConnection(): Promise<void> {
+    logger.info('Closing database connection...');
+    try {
+      await this.prisma.disconnect(); // Gracefully disconnect Prisma
+      logger.info('Database connection closed.');
+    } catch (err) {
+      logger.error({ err }, 'Error closing database connection');
+      throw err; // Re-throw to handle the error in the shutdown sequence
+    }
+  }
 
   // Handle uncaught exceptions
   private handleUncaughtException(error: Error): void {

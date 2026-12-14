@@ -9,8 +9,6 @@
     "typeRoots": ["./node_modules/@types"],
     "types": ["node"],
     "strict": true,
-    "outDir": "./dist",
-    "rootDir": "./src",
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "esModuleInterop": true,
@@ -19,6 +17,6 @@
   "tsc-alias": {
     "resolveFullPaths": true
   },
-  "include": ["src"],
+  "include": ["src", "prisma.config.ts", "vitest.config.mts", "vitest.setup.ts", "prisma"],
   "exclude": ["node_modules", "dist", "coverage"]
 }
