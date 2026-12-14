@@ -3,6 +3,7 @@ import { Server as HttpServer } from 'http';
 import { app } from './app';
 import { env } from './config/env-config';
 import { PrismaService } from './config/prisma.config';
+import { RedisService } from './config/redis.config';
 import { logger } from './middleware/pino-logger';
 
 const SHUTDOWN_TIMEOUT_MS = 10000;
@@ -11,10 +12,12 @@ class Server {
   private readonly port: number;
   private serverInstance: HttpServer | undefined;
   private readonly prisma: PrismaService;
+  private readonly redis: RedisService;
 
   constructor(port: number) {
     this.port = port;
     this.prisma = PrismaService.getInstance();
+    this.redis = RedisService.getInstance();
   }
 
   // Start the server
@@ -40,6 +43,7 @@ class Server {
 
         try {
           await this.closeDBConnection();
+          await this.closeRedisConnection();
           logger.info('All connections closed, shutting down...');
           process.exit(0); // Successful exit
         } catch (err) {
@@ -67,6 +71,18 @@ class Server {
       logger.info('Database connection closed.');
     } catch (err) {
       logger.error({ err }, 'Error closing database connection');
+      throw err; // Re-throw to handle the error in the shutdown sequence
+    }
+  }
+
+  // Close Redis connection
+  private async closeRedisConnection(): Promise<void> {
+    logger.info('Closing Redis connection...');
+    try {
+      await this.redis.disconnect(); // Gracefully disconnect Redis
+      logger.info('Redis connection closed.');
+    } catch (err) {
+      logger.error({ err }, 'Error closing Redis connection');
       throw err; // Re-throw to handle the error in the shutdown sequence
     }
   }
