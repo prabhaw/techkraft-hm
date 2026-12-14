@@ -180,4 +180,75 @@ GET    /v1/users/profile?email=              profile incl. wallet balance
 POST   /v1/users/register                    register (wallet starts at $0)
 ```
 
-The full contract, with examples for every response, lives in `frontend/openapi.json`.
+# Preventing double-booking under race conditions
+
+This document explains, and then **demonstrates live**, how the API guarantees that two
+users can never book the same seat for the same show — no matter how their requests
+overlap in time.
+
+## The four layers of defense
+
+Correctness never depends on a single mechanism. Each layer catches the races the
+previous one cannot, and the last layer is the database itself — the one place a
+concurrent writer cannot get past.
+
+### Layer 1 — Durable idempotency claim (stops retried *requests*)
+
+Every booking must send an `Idempotency-Key` header. Before anything else happens,
+the request **claims** that key by inserting a row in `IdempotencyRecord`
+(`@@unique([userId, key])`). The insert is a compare-and-set: if two copies of the
+same request arrive, only one wins the insert — the loser reads the winner's record
+and either replays its result or waits.
+
+- Same key + same body → the original tickets are returned (`200` +
+  `X-Idempotent-Replay: true`). No second booking.
+- Same key + different body → `409` key conflict. A stolen key cannot be reused.
+- The claim is **durable** (Postgres, not Redis): a retry stays safe through a
+  Redis loss, a failover or a restart. It is completed in the same transaction
+  that inserts the tickets, so a crash can never leave sold seats without a
+  record to replay.
+
+
+### Layer 2 — Atomic seat locks (stops racing *users*)
+
+Each seat+show has a Redis lock (`ticket:lock:{concertId:showtime}:seatId`). All
+requested seats are acquired by a single Lua script — Redis runs it without
+interleaving, so either **every** key is free and all are locked, or **nothing** is
+locked and the first blocked seat is reported. That removes both the deadlock risk
+of locking seats one by one and the window in which a request holds some seats
+while waiting for others. A booking that finds a seat locked answers `409` fast
+instead of queueing.
+
+Redis is an optimisation, not a dependency: if it is unreachable or slow, the
+booking proceeds **unlocked** and the database (layer 3) arbitrates — the response
+just carries `X-Booking-Degraded: true` so the mode is observable.
+
+
+### Layer 3 — The database unique constraint (the final arbiter)
+
+`Ticket` carries `@@unique([seatId, date])`: one ticket per seat per show, enforced
+by PostgreSQL itself. Nothing that reaches the database can double-book — not a
+request that skipped Redis, not a lock that expired mid-request, not a bug in any
+upper layer.
+
+The booking write is one transaction with three statements:
+
+1. a **conditional wallet charge** (`UPDATE ... WHERE walletBalance >= total`) — so
+   two bookings racing for the same wallet cannot both spend it, and a short wallet
+   matches nothing and rolls back;
+2. one **multi-row ticket insert** (`createManyAndReturn`) — a duplicate seat aborts
+   the whole statement, so booking ten seats is all-or-nothing;
+3. the **claim completion** (compare-and-set on the idempotency claim).
+
+Any failure at any point rolls back all three: either the wallet was charged and
+every seat is sold, or nothing happened at all.
+
+
+### Layer 4 — Two-minute seat holds (stops the *realistic* race)
+
+The above makes double-booking impossible, but users would still get an ugly `409`
+at the end of a checkout when someone else grabbed the seat seconds earlier. So the
+UI holds every selected seat in Redis for 2 minutes (`ticket:hold:{concertId:show}:seatId`
+→ userId, TTL 120 s). Other users see held seats as unavailable, and a booking on
+another user's held seat is refused with `409` until the hold expires or is
+released. Re-holding refreshes the timer; a successful booking releases the holds.
