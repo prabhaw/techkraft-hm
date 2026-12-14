@@ -1,14 +1,14 @@
 import { AppLayout, ContentLayout } from '@/components/layouts';
-import { MoviesList } from '@/features/movies/components/movies-list';
+import { ConcertsList } from '@/features/concerts/components/concerts-list';
 
 const LandingRoute = () => {
   return (
     <AppLayout>
       <ContentLayout
-        title="Movies"
-        description="Pick a movie, choose a showtime and book your seat."
+        title="Concerts"
+        description="Pick a concert, choose a day and book your seats — every show starts at 8 PM."
       >
-        <MoviesList />
+        <ConcertsList />
       </ContentLayout>
     </AppLayout>
   );

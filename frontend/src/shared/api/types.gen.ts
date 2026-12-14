@@ -21,24 +21,38 @@ export type ApiResponse = {
    */
   data?: unknown;
   /**
-   * Validation issues (`400` responses) as a list of `{ path, message }`, or the conflicting seats (`409` booking responses) as `{ conflictingSeatIds }`. Omitted when there is no detail.
+   * Validation issues (`400` responses) as a list of `{ path, message }`, the conflicting seats (`409` booking responses) as `{ conflictingSeatIds }`, or the wallet shortfall (`402`) as `{ totalCents, walletBalanceCents }`. Omitted when there is no detail.
    */
   error?: unknown;
 };
 
 export type ErrorResponse = ApiResponse & {
   success?: false;
-  error?: Array<ValidationIssue> | SeatConflict | string;
+  error?: Array<ValidationIssue> | SeatConflict | BalanceShortfall | string;
 };
 
 /**
- * Returned with `409` when some of the requested seats cannot be booked; none of them is.
+ * Returned with `409` when some of the requested seats cannot be booked or held; none of them is.
  */
 export type SeatConflict = {
   /**
-   * Seats that are already booked or are being booked by another request
+   * Seats that are already booked, held by another user, or being booked by another request
    */
   conflictingSeatIds: Array<string>;
+};
+
+/**
+ * Returned with `402` when the wallet cannot cover the booking.
+ */
+export type BalanceShortfall = {
+  /**
+   * Total price of the requested seats, in USD cents
+   */
+  totalCents: number;
+  /**
+   * The user's wallet balance at that moment, in USD cents
+   */
+  walletBalanceCents: number;
 };
 
 export type ValidationIssue = {
@@ -63,6 +77,10 @@ export type UserProfile = {
   firstName?: string | null;
   lastName?: string | null;
   email: string;
+  /**
+   * Prepaid balance in USD cents. Booking charges it; cancelling a ticket refunds the price paid.
+   */
+  walletBalance: number;
 };
 
 export type UserProfileResponse = ApiResponse & {
@@ -70,20 +88,25 @@ export type UserProfileResponse = ApiResponse & {
   data?: UserProfile;
 };
 
-export type Movie = {
+/**
+ * Price tier of a seat: row 1 is VIP, rows 2-4 are Front Row, rows 5+ are General Admission.
+ */
+export type TicketTier = 'VIP' | 'FRONT_ROW' | 'GA';
+
+export type Concert = {
   id: string;
   name: string;
   /**
-   * Release/start date
+   * Concert/start date
    */
   start?: string | null;
   currentActive: boolean;
   createdAt: string;
   updatedAt: string;
-  _count: MovieCounts;
+  _count: ConcertCounts;
 };
 
-export type MovieCounts = {
+export type ConcertCounts = {
   /**
    * Number of seats (60 for a full 10x6 matrix)
    */
@@ -91,27 +114,27 @@ export type MovieCounts = {
   tickets: number;
 };
 
-export type MovieResponse = ApiResponse & {
+export type ConcertResponse = ApiResponse & {
   success?: true;
-  data?: Movie;
+  data?: Concert;
 };
 
-export type MovieListResponse = ApiResponse & {
+export type ConcertListResponse = ApiResponse & {
   success?: true;
-  data?: Array<Movie>;
+  data?: Array<Concert>;
 };
 
-export type CreateMovieRequest = {
+export type CreateConcertRequest = {
   /**
-   * Unique movie name (trimmed)
+   * Unique concert name (trimmed)
    */
   name: string;
   /**
-   * Release/start date (ISO date string)
+   * Concert/start date (ISO date string)
    */
   start?: string;
   /**
-   * Whether the movie is open for booking
+   * Whether the concert is open for booking
    */
   currentActive?: boolean;
 };
@@ -119,7 +142,7 @@ export type CreateMovieRequest = {
 /**
  * All fields optional, but at least one must be provided.
  */
-export type UpdateMovieRequest = {
+export type UpdateConcertRequest = {
   name?: string;
   start?: string;
   currentActive?: boolean;
@@ -129,15 +152,94 @@ export type Seat = {
   id: string;
   row: number;
   col: number;
+  tier: TicketTier;
   /**
-   * Whether the seat already has a ticket for the requested showtime. Present only when the `date` query parameter was supplied.
+   * Price of the seat's tier, in USD cents
+   */
+  priceCents: number;
+  /**
+   * Whether the seat already has a ticket for the requested show. Present only when the `date` query parameter was supplied.
    */
   booked?: boolean;
 };
 
-export type SeatListResponse = ApiResponse & {
+/**
+ * Availability of one tier for the requested show.
+ */
+export type TierAvailability = {
+  tier: TicketTier;
+  /**
+   * Human-facing tier name
+   */
+  label: string;
+  /**
+   * Tier price in USD cents
+   */
+  priceCents: number;
+  /**
+   * Seats of this tier in the concert's seat matrix
+   */
+  total: number;
+  /**
+   * Seats of this tier still free for the show (equals `total` when no show date was requested)
+   */
+  available: number;
+};
+
+/**
+ * The concert's ticket catalogue for a show date.
+ */
+export type SeatCatalog = {
+  seats: Array<Seat>;
+  tiers: Array<TierAvailability>;
+  /**
+   * Seats with an active 2-minute hold (whoever holds them). Present only when the `date` query parameter was supplied.
+   */
+  heldSeatIds?: Array<string>;
+};
+
+export type SeatCatalogResponse = ApiResponse & {
   success?: true;
-  data?: Array<Seat>;
+  data?: SeatCatalog;
+};
+
+export type HoldSeatsRequest = {
+  /**
+   * Email of the user the holds belong to
+   */
+  email: string;
+  /**
+   * Seats to hold for 2 minutes
+   */
+  seatIds: Array<string>;
+  /**
+   * Show date the seats are held for
+   */
+  date: string;
+};
+
+export type HoldSeatsResponse = ApiResponse & {
+  success?: true;
+  data?: {
+    /**
+     * Seats now held by the user
+     */
+    heldSeatIds: Array<string>;
+    /**
+     * When the holds expire (2 minutes from now)
+     */
+    expiresAt: string;
+  };
+};
+
+export type ReleaseHoldsResponse = ApiResponse & {
+  success?: true;
+  data?: {
+    /**
+     * Holds that still existed and were released
+     */
+    releasedSeatIds: Array<string>;
+  };
 };
 
 export type BookTicketRequest = unknown & {
@@ -146,19 +248,19 @@ export type BookTicketRequest = unknown & {
    */
   email: string;
   /**
-   * Movie the seats belong to
+   * Concert the seats belong to
    */
-  movieId: string;
+  concertId: string;
   /**
-   * Single seat (from the movie's seat arrangement) to book. Legacy shape — the response `data` is a single ticket.
+   * Single seat (from the concert's seat arrangement) to book. Legacy shape — the response `data` is a single ticket.
    */
   seatId?: string;
   /**
-   * Seats (from the movie's seat arrangement) to book together, all-or-nothing. The response `data` is an array of tickets in the same order.
+   * Seats (from the concert's seat arrangement) to book together, all-or-nothing. The response `data` is an array of tickets in the same order.
    */
   seatIds?: Array<string>;
   /**
-   * Showtime to book the seats for
+   * Show date to book the seats for — the show always starts at 8 PM
    */
   date: string;
 };
@@ -166,15 +268,20 @@ export type BookTicketRequest = unknown & {
 export type Ticket = {
   id: string;
   /**
-   * Showtime
+   * Showtime (always 8 PM of the chosen date)
    */
   date: string;
+  tier: TicketTier;
+  /**
+   * Price actually paid, in USD cents — a snapshot at booking time
+   */
+  priceCents: number;
   createdAt: string;
   updatedAt: string;
   userId: string;
-  movieId: string;
+  concertId: string;
   seatId: string;
-  movie?: {
+  concert?: {
     name: string;
   } | null;
   seat?: {
@@ -209,9 +316,9 @@ export type TicketListResponse = ApiResponse & {
 };
 
 /**
- * Movie id (UUID)
+ * Concert id (UUID)
  */
-export type MovieId = string;
+export type ConcertId = string;
 
 /**
  * Ticket id (UUID)
@@ -378,7 +485,7 @@ export type GetUserProfileError =
 
 export type GetUserProfileResponses = {
   /**
-   * The user
+   * The user, including their wallet balance
    */
   200: UserProfileResponse;
 };
@@ -386,23 +493,23 @@ export type GetUserProfileResponses = {
 export type GetUserProfileResponse =
   GetUserProfileResponses[keyof GetUserProfileResponses];
 
-export type ListMoviesData = {
+export type ListConcertsData = {
   body?: never;
   path?: never;
   query?: {
     /**
-     * Case-insensitive substring match on the movie name
+     * Case-insensitive substring match on the concert name
      */
     search?: string;
     /**
-     * Filter to currently active (`true`) or inactive (`false`) movies
+     * Filter to currently active (`true`) or inactive (`false`) concerts
      */
     currentActive?: boolean;
   };
-  url: '/v1/movies';
+  url: '/v1/concerts';
 };
 
-export type ListMoviesErrors = {
+export type ListConcertsErrors = {
   /**
    * Rate limit exceeded (global: 100 requests / 15 minutes per IP; register: 10 / 15 minutes)
    */
@@ -413,31 +520,32 @@ export type ListMoviesErrors = {
   500: ErrorResponse;
 };
 
-export type ListMoviesError = ListMoviesErrors[keyof ListMoviesErrors];
+export type ListConcertsError = ListConcertsErrors[keyof ListConcertsErrors];
 
-export type ListMoviesResponses = {
+export type ListConcertsResponses = {
   /**
-   * Movie list
+   * Concert list
    */
-  200: MovieListResponse;
+  200: ConcertListResponse;
 };
 
-export type ListMoviesResponse = ListMoviesResponses[keyof ListMoviesResponses];
+export type ListConcertsResponse =
+  ListConcertsResponses[keyof ListConcertsResponses];
 
-export type CreateMovieData = {
-  body: CreateMovieRequest;
+export type CreateConcertData = {
+  body: CreateConcertRequest;
   path?: never;
   query?: never;
-  url: '/v1/movies';
+  url: '/v1/concerts';
 };
 
-export type CreateMovieErrors = {
+export type CreateConcertErrors = {
   /**
    * Validation failed (Zod) or malformed JSON
    */
   400: ErrorResponse;
   /**
-   * A movie with this name already exists
+   * A concert with this name already exists
    */
   409: ErrorResponse;
   /**
@@ -450,37 +558,37 @@ export type CreateMovieErrors = {
   500: ErrorResponse;
 };
 
-export type CreateMovieError = CreateMovieErrors[keyof CreateMovieErrors];
+export type CreateConcertError = CreateConcertErrors[keyof CreateConcertErrors];
 
-export type CreateMovieResponses = {
+export type CreateConcertResponses = {
   /**
-   * Movie created (with its generated seat matrix)
+   * Concert created (with its generated seat matrix)
    */
-  201: MovieResponse;
+  201: ConcertResponse;
 };
 
-export type CreateMovieResponse =
-  CreateMovieResponses[keyof CreateMovieResponses];
+export type CreateConcertResponse =
+  CreateConcertResponses[keyof CreateConcertResponses];
 
-export type DeleteMovieData = {
+export type DeleteConcertData = {
   body?: never;
   path: {
     /**
-     * Movie id (UUID)
+     * Concert id (UUID)
      */
     id: string;
   };
   query?: never;
-  url: '/v1/movies/{id}';
+  url: '/v1/concerts/{id}';
 };
 
-export type DeleteMovieErrors = {
+export type DeleteConcertErrors = {
   /**
-   * No movie with this id
+   * No concert with this id
    */
   404: ErrorResponse;
   /**
-   * Movie has tickets and cannot be deleted
+   * Concert has tickets and cannot be deleted
    */
   409: ErrorResponse;
   /**
@@ -493,33 +601,33 @@ export type DeleteMovieErrors = {
   500: ErrorResponse;
 };
 
-export type DeleteMovieError = DeleteMovieErrors[keyof DeleteMovieErrors];
+export type DeleteConcertError = DeleteConcertErrors[keyof DeleteConcertErrors];
 
-export type DeleteMovieResponses = {
+export type DeleteConcertResponses = {
   /**
-   * Movie deleted
+   * Concert deleted
    */
-  200: MovieResponse;
+  200: ConcertResponse;
 };
 
-export type DeleteMovieResponse =
-  DeleteMovieResponses[keyof DeleteMovieResponses];
+export type DeleteConcertResponse =
+  DeleteConcertResponses[keyof DeleteConcertResponses];
 
-export type GetMovieByIdData = {
+export type GetConcertByIdData = {
   body?: never;
   path: {
     /**
-     * Movie id (UUID)
+     * Concert id (UUID)
      */
     id: string;
   };
   query?: never;
-  url: '/v1/movies/{id}';
+  url: '/v1/concerts/{id}';
 };
 
-export type GetMovieByIdErrors = {
+export type GetConcertByIdErrors = {
   /**
-   * No movie with this id
+   * No concert with this id
    */
   404: ErrorResponse;
   /**
@@ -532,41 +640,42 @@ export type GetMovieByIdErrors = {
   500: ErrorResponse;
 };
 
-export type GetMovieByIdError = GetMovieByIdErrors[keyof GetMovieByIdErrors];
+export type GetConcertByIdError =
+  GetConcertByIdErrors[keyof GetConcertByIdErrors];
 
-export type GetMovieByIdResponses = {
+export type GetConcertByIdResponses = {
   /**
-   * The movie, including seat/ticket counts
+   * The concert, including seat/ticket counts
    */
-  200: MovieResponse;
+  200: ConcertResponse;
 };
 
-export type GetMovieByIdResponse =
-  GetMovieByIdResponses[keyof GetMovieByIdResponses];
+export type GetConcertByIdResponse =
+  GetConcertByIdResponses[keyof GetConcertByIdResponses];
 
-export type UpdateMovieData = {
-  body: UpdateMovieRequest;
+export type UpdateConcertData = {
+  body: UpdateConcertRequest;
   path: {
     /**
-     * Movie id (UUID)
+     * Concert id (UUID)
      */
     id: string;
   };
   query?: never;
-  url: '/v1/movies/{id}';
+  url: '/v1/concerts/{id}';
 };
 
-export type UpdateMovieErrors = {
+export type UpdateConcertErrors = {
   /**
    * Validation failed (Zod) or malformed JSON
    */
   400: ErrorResponse;
   /**
-   * No movie with this id
+   * No concert with this id
    */
   404: ErrorResponse;
   /**
-   * Another movie already has this name
+   * Another concert already has this name
    */
   409: ErrorResponse;
   /**
@@ -579,42 +688,42 @@ export type UpdateMovieErrors = {
   500: ErrorResponse;
 };
 
-export type UpdateMovieError = UpdateMovieErrors[keyof UpdateMovieErrors];
+export type UpdateConcertError = UpdateConcertErrors[keyof UpdateConcertErrors];
 
-export type UpdateMovieResponses = {
+export type UpdateConcertResponses = {
   /**
-   * Updated movie
+   * Updated concert
    */
-  200: MovieResponse;
+  200: ConcertResponse;
 };
 
-export type UpdateMovieResponse =
-  UpdateMovieResponses[keyof UpdateMovieResponses];
+export type UpdateConcertResponse =
+  UpdateConcertResponses[keyof UpdateConcertResponses];
 
-export type ListMovieSeatsData = {
+export type ListConcertSeatsData = {
   body?: never;
   path: {
     /**
-     * Movie id (UUID)
+     * Concert id (UUID)
      */
     id: string;
   };
   query?: {
     /**
-     * Showtime to check availability for (ISO date-time)
+     * Show date to check availability for (ISO date-time; the show always starts at 8 PM)
      */
     date?: string;
   };
-  url: '/v1/movies/{id}/seats';
+  url: '/v1/concerts/{id}/seats';
 };
 
-export type ListMovieSeatsErrors = {
+export type ListConcertSeatsErrors = {
   /**
    * Validation failed (Zod) or malformed JSON
    */
   400: ErrorResponse;
   /**
-   * No movie with this id
+   * No concert with this id
    */
   404: ErrorResponse;
   /**
@@ -627,18 +736,110 @@ export type ListMovieSeatsErrors = {
   500: ErrorResponse;
 };
 
-export type ListMovieSeatsError =
-  ListMovieSeatsErrors[keyof ListMovieSeatsErrors];
+export type ListConcertSeatsError =
+  ListConcertSeatsErrors[keyof ListConcertSeatsErrors];
 
-export type ListMovieSeatsResponses = {
+export type ListConcertSeatsResponses = {
   /**
-   * The movie's seats
+   * The concert's seats, tier availability and active holds
    */
-  200: SeatListResponse;
+  200: SeatCatalogResponse;
 };
 
-export type ListMovieSeatsResponse =
-  ListMovieSeatsResponses[keyof ListMovieSeatsResponses];
+export type ListConcertSeatsResponse =
+  ListConcertSeatsResponses[keyof ListConcertSeatsResponses];
+
+export type ReleaseConcertSeatHoldsData = {
+  body: HoldSeatsRequest;
+  path: {
+    /**
+     * Concert id (UUID)
+     */
+    id: string;
+  };
+  query?: never;
+  url: '/v1/concerts/{id}/seats/hold';
+};
+
+export type ReleaseConcertSeatHoldsErrors = {
+  /**
+   * Validation failed (Zod) or malformed JSON
+   */
+  400: ErrorResponse;
+  /**
+   * No user exists with the given email
+   */
+  404: ErrorResponse;
+  /**
+   * Rate limit exceeded (global: 100 requests / 15 minutes per IP; register: 10 / 15 minutes)
+   */
+  429: ErrorResponse;
+  /**
+   * Unhandled server error
+   */
+  500: ErrorResponse;
+};
+
+export type ReleaseConcertSeatHoldsError =
+  ReleaseConcertSeatHoldsErrors[keyof ReleaseConcertSeatHoldsErrors];
+
+export type ReleaseConcertSeatHoldsResponses = {
+  /**
+   * Holds released
+   */
+  200: ReleaseHoldsResponse;
+};
+
+export type ReleaseConcertSeatHoldsResponse =
+  ReleaseConcertSeatHoldsResponses[keyof ReleaseConcertSeatHoldsResponses];
+
+export type HoldConcertSeatsData = {
+  body: HoldSeatsRequest;
+  path: {
+    /**
+     * Concert id (UUID)
+     */
+    id: string;
+  };
+  query?: never;
+  url: '/v1/concerts/{id}/seats/hold';
+};
+
+export type HoldConcertSeatsErrors = {
+  /**
+   * Validation failed (Zod) or malformed JSON
+   */
+  400: ErrorResponse;
+  /**
+   * No user exists with the given email, or a seat does not belong to this concert
+   */
+  404: ErrorResponse;
+  /**
+   * A seat is already booked, held by another user, or the concert is not active. `error.conflictingSeatIds` lists the blocking seats.
+   */
+  409: ErrorResponse;
+  /**
+   * Rate limit exceeded (global: 100 requests / 15 minutes per IP; register: 10 / 15 minutes)
+   */
+  429: ErrorResponse;
+  /**
+   * Unhandled server error
+   */
+  500: ErrorResponse;
+};
+
+export type HoldConcertSeatsError =
+  HoldConcertSeatsErrors[keyof HoldConcertSeatsErrors];
+
+export type HoldConcertSeatsResponses = {
+  /**
+   * Seats held (or refreshed) until `expiresAt`
+   */
+  200: HoldSeatsResponse;
+};
+
+export type HoldConcertSeatsResponse =
+  HoldConcertSeatsResponses[keyof HoldConcertSeatsResponses];
 
 export type BookTicketData = {
   body: BookTicketRequest;
@@ -659,11 +860,15 @@ export type BookTicketErrors = {
    */
   400: ErrorResponse;
   /**
-   * A seat does not exist, does not belong to the given movie, or no user exists with the given email
+   * The wallet cannot cover the total — nothing was sold and nothing was charged
+   */
+  402: ErrorResponse;
+  /**
+   * A seat does not exist, does not belong to the given concert, or no user exists with the given email
    */
   404: ErrorResponse;
   /**
-   * A seat is already booked for this showtime (nothing is booked), the movie is not active, the idempotency key was reused with a different payload, or an identical booking is still in progress. `error.conflictingSeatIds` lists the blocking seats when they are known; `error` is omitted otherwise.
+   * A seat is already booked or held by another user for this show (nothing is booked), the concert is not active, the idempotency key was reused with a different payload, or an identical booking is still in progress. `error.conflictingSeatIds` lists the blocking seats when they are known; `error` is omitted otherwise.
    */
   409: ErrorResponse;
   /**
@@ -684,7 +889,7 @@ export type BookTicketResponses = {
    */
   200: BookTicketResponse;
   /**
-   * New booking created
+   * New booking created; the wallet was charged the total
    */
   201: BookTicketResponse;
 };
@@ -779,7 +984,7 @@ export type CancelTicketError = CancelTicketErrors[keyof CancelTicketErrors];
 
 export type CancelTicketResponses = {
   /**
-   * Ticket cancelled
+   * Ticket cancelled; the price was refunded
    */
   200: TicketResponse;
 };

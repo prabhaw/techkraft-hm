@@ -15,7 +15,7 @@ import { MemoryRouter } from 'react-router';
 import { Notifications } from '@/components/ui/notifications';
 import { setAuthEmail } from '@/lib/auth-email';
 import { queryConfig } from '@/lib/react-query';
-import type { Movie, UserProfile } from '@/shared/api/types.gen';
+import type { Concert, UserProfile } from '@/shared/api/types.gen';
 
 import { db } from './mocks/db';
 
@@ -74,11 +74,13 @@ export const createUser = async (
     firstName: 'Test',
     lastName: null,
     email: `${nanoid()}@example.com`,
+    walletBalance: 0,
     ...overrides,
   });
 
-export const createMovie = async (
-  overrides: Partial<Pick<Movie, 'name' | 'start' | 'currentActive'>> = {},
-): Promise<Movie> => db.addMovie({ name: `Movie ${nanoid(6)}`, ...overrides });
+export const createConcert = async (
+  overrides: Partial<Pick<Concert, 'name' | 'start' | 'currentActive'>> = {},
+): Promise<Concert> =>
+  db.addConcert({ name: `Concert ${nanoid(6)}`, ...overrides });
 
 export { db, rtlRender, screen, userEvent, waitFor, within };

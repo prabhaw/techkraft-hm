@@ -6,6 +6,7 @@ import { validateQuery, validateRequest } from '../../../middleware/validation.m
 import { TicketController } from '../controllers/ticket.controller.js';
 import { TicketRepository } from '../repositories/ticket.repository.js';
 import { bookTicketSchema, emailQuerySchema } from '../schemas/ticket.schema.js';
+import { SeatHoldService } from '../services/seat-hold.service.js';
 import { TicketService } from '../services/ticket.service.js';
 
 /**
@@ -15,7 +16,7 @@ import { TicketService } from '../services/ticket.service.js';
  *   POST   /v1/tickets                     book seats (email in body + Idempotency-Key)
  *   GET    /v1/tickets/mine?email=...      the user's tickets
  *   GET    /v1/tickets/:id?email=...       one ticket
- *   DELETE /v1/tickets/:id?email=...       cancel a ticket
+ *   DELETE /v1/tickets/:id?email=...       cancel a ticket (refunds the wallet)
  *
  * There is no authentication — the user is identified by email.
  */
@@ -25,7 +26,8 @@ const prisma = prismaService.client; // Get the PrismaClient instance
 const redisService = RedisService.getInstance();
 const redis = redisService.client; // Get the shared Redis client
 const ticketRepository = new TicketRepository(prisma);
-const ticketService = new TicketService(ticketRepository, redis);
+const seatHoldService = new SeatHoldService(ticketRepository, redis);
+const ticketService = new TicketService(ticketRepository, redis, seatHoldService);
 const ticketController = new TicketController(ticketService);
 
 const router = Router();
@@ -33,14 +35,15 @@ const router = Router();
 /**
  * POST /v1/tickets
  * Books one or more seats for the user identified by `email` in the body,
- * all-or-nothing: if any seat is unavailable, none is booked.
+ * all-or-nothing: if any seat is unavailable, none is booked. The total price
+ * is charged to the user's prepaid wallet.
  *
- * Body: { email, movieId, seatIds, date } or { email, movieId, seatId, date }
+ * Body: { email, concertId, seatIds, date } or { email, concertId, seatId, date }
  * Header: `Idempotency-Key: <key>` is required — retrying with the same key
  * and body returns the original tickets instead of double-booking.
  *
  * @returns 201 new booking, 200 idempotent replay, 404 unknown user/seat,
- *          409 seat taken / key conflict.
+ *          402 insufficient balance, 409 seat taken / held / key conflict.
  */
 router.post('/', validateRequest(bookTicketSchema), ticketController.bookTicket);
 
@@ -61,7 +64,8 @@ router.get('/:id', validateQuery(emailQuerySchema), ticketController.getTicketBy
 
 /**
  * DELETE /v1/tickets/:id?email=<email>
- * Cancels a ticket, freeing the seat for that showtime.
+ * Cancels a ticket, freeing the seat for that showtime and refunding the
+ * price to the owner's wallet.
  *
  * @returns 200 on success, 404 if not found, 403 if it belongs to another user.
  */

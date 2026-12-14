@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "TechKraft Backend API",
-    "version": "2.1.0",
-    "description": "Express + TypeScript + Prisma + PostgreSQL API for users, movies and ticket booking.\n\n**Conventions**\n- Every JSON response uses the unified envelope `{ success, message, data?, error? }` (see `ApiResponse`).\n- There is **no authentication**. User-scoped operations identify the user by email: `email` in the booking body, an `email` query parameter elsewhere.\n- Request bodies and query parameters are validated with Zod; validation failures return `400` with `error: [{ path, message }]`.\n- All routes are rate limited (global limiter; tighter limiter on register).\n- **Ticket booking** is all-or-nothing for one or more seats and is protected against double-booking by per-seat Redis locks + an idempotency key, backed by a Postgres unique constraint on `(seatId, date)`. Reuse an `Idempotency-Key` with the same payload to safely retry.",
+    "version": "3.0.0",
+    "description": "Express + TypeScript + Prisma + PostgreSQL API for users, concerts and ticket booking.\n\n**Conventions**\n- Every JSON response uses the unified envelope `{ success, message, data?, error? }` (see `ApiResponse`).\n- There is **no authentication**. User-scoped operations identify the user by email: `email` in the booking body, an `email` query parameter elsewhere.\n- Request bodies and query parameters are validated with Zod; validation failures return `400` with `error: [{ path, message }]`.\n- All routes are rate limited (global limiter; tighter limiter on register).\n- **Ticket catalogue**: three price tiers — VIP $100 (row 1), Front Row $50 (rows 2-4) and General Admission $10 (rows 5+). Prices are integer USD cents everywhere.\n- **Wallets**: every user has a prepaid balance (USD cents). Booking charges the total to the wallet (`402` when it cannot cover it); cancelling refunds the price paid.\n- **Shows**: a concert has one 8 PM show per day — only the date is chosen, the time is fixed.\n- **Seat holds**: selecting seats in the UI holds them for 2 minutes (`POST /concerts/{id}/seats/hold`); other users see held seats as unavailable and bookings honour other users' holds.\n- **Ticket booking** is all-or-nothing for one or more seats and is protected against double-booking by per-seat Redis locks + an idempotency key, backed by a Postgres unique constraint on `(seatId, date)`. Reuse an `Idempotency-Key` with the same payload to safely retry.",
     "contact": {
       "name": "TechKraft"
     }
@@ -24,12 +24,12 @@
     { "name": "Health", "description": "Service liveness endpoints" },
     { "name": "Users", "description": "Registration and profile" },
     {
-      "name": "Movies",
-      "description": "Movie catalogue. All endpoints are public."
+      "name": "Concerts",
+      "description": "Concert catalogue and seat availability. All endpoints are public."
     },
     {
       "name": "Tickets",
-      "description": "Seat booking with Redis locking and idempotency. One or more seats can be booked at once, all-or-nothing. The user is identified by email."
+      "description": "Seat booking with Redis locking and idempotency, wallet charges and 2-minute seat holds. One or more seats can be booked at once, all-or-nothing. The user is identified by email."
     }
   ],
   "paths": {
@@ -98,7 +98,7 @@
         "tags": ["Users"],
         "operationId": "registerUser",
         "summary": "Register a new user",
-        "description": "Creates a user and returns the created profile. Rate limited (register limiter: 10 attempts / 15 minutes).",
+        "description": "Creates a user (wallet balance starts at $0.00) and returns the created profile. Rate limited (register limiter: 10 attempts / 15 minutes).",
         "requestBody": {
           "required": true,
           "content": {
@@ -121,7 +121,8 @@
                     "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
                     "firstName": "John",
                     "lastName": null,
-                    "email": "john.doe@example.com"
+                    "email": "john.doe@example.com",
+                    "walletBalance": 0
                   }
                 }
               }
@@ -174,7 +175,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The user",
+            "description": "The user, including their wallet balance",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/UserProfileResponse" },
@@ -185,7 +186,8 @@
                     "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
                     "firstName": "John",
                     "lastName": "Doe",
-                    "email": "john.doe@example.com"
+                    "email": "john.doe@example.com",
+                    "walletBalance": 50000
                   }
                 }
               }
@@ -206,35 +208,35 @@
         }
       }
     },
-    "/v1/movies": {
+    "/v1/concerts": {
       "get": {
-        "tags": ["Movies"],
-        "operationId": "listMovies",
-        "summary": "List movies",
-        "description": "Returns movies newest first, each with seat and ticket counts.",
+        "tags": ["Concerts"],
+        "operationId": "listConcerts",
+        "summary": "List concerts",
+        "description": "Returns concerts newest first, each with seat and ticket counts.",
         "parameters": [
           {
             "name": "search",
             "in": "query",
             "required": false,
-            "description": "Case-insensitive substring match on the movie name",
+            "description": "Case-insensitive substring match on the concert name",
             "schema": { "type": "string" },
-            "example": "man"
+            "example": "neon"
           },
           {
             "name": "currentActive",
             "in": "query",
             "required": false,
-            "description": "Filter to currently active (`true`) or inactive (`false`) movies",
+            "description": "Filter to currently active (`true`) or inactive (`false`) concerts",
             "schema": { "type": "boolean" }
           }
         ],
         "responses": {
           "200": {
-            "description": "Movie list",
+            "description": "Concert list",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/MovieListResponse" }
+                "schema": { "$ref": "#/components/schemas/ConcertListResponse" }
               }
             }
           },
@@ -243,37 +245,37 @@
         }
       },
       "post": {
-        "tags": ["Movies"],
-        "operationId": "createMovie",
-        "summary": "Create a movie",
-        "description": "Creates the movie together with its 10x6 seat matrix (60 seats).",
+        "tags": ["Concerts"],
+        "operationId": "createConcert",
+        "summary": "Create a concert",
+        "description": "Creates the concert together with its 10x6 seat matrix (60 seats, tiered by row).",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CreateMovieRequest" },
-              "example": { "name": "Man", "start": "2026-01-01", "currentActive": true }
+              "schema": { "$ref": "#/components/schemas/CreateConcertRequest" },
+              "example": { "name": "Neon Skyline Tour", "start": "2027-01-01", "currentActive": true }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Movie created (with its generated seat matrix)",
+            "description": "Concert created (with its generated seat matrix)",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+                "schema": { "$ref": "#/components/schemas/ConcertResponse" }
               }
             }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "409": {
-            "description": "A movie with this name already exists",
+            "description": "A concert with this name already exists",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorResponse" },
                 "example": {
                   "success": false,
-                  "message": "Movie already exists with the provided name"
+                  "message": "Concert already exists with the provided name"
                 }
               }
             }
@@ -283,67 +285,67 @@
         }
       }
     },
-    "/v1/movies/{id}": {
+    "/v1/concerts/{id}": {
       "parameters": [
         {
           "name": "id",
           "in": "path",
           "required": true,
-          "description": "Movie id (UUID)",
+          "description": "Concert id (UUID)",
           "schema": { "type": "string", "format": "uuid" }
         }
       ],
       "get": {
-        "tags": ["Movies"],
-        "operationId": "getMovieById",
-        "summary": "Get one movie",
+        "tags": ["Concerts"],
+        "operationId": "getConcertById",
+        "summary": "Get one concert",
         "responses": {
           "200": {
-            "description": "The movie, including seat/ticket counts",
+            "description": "The concert, including seat/ticket counts",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+                "schema": { "$ref": "#/components/schemas/ConcertResponse" }
               }
             }
           },
-          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "404": { "$ref": "#/components/responses/ConcertNotFound" },
           "429": { "$ref": "#/components/responses/TooManyRequests" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       },
       "patch": {
-        "tags": ["Movies"],
-        "operationId": "updateMovie",
-        "summary": "Partially update a movie",
+        "tags": ["Concerts"],
+        "operationId": "updateConcert",
+        "summary": "Partially update a concert",
         "description": "At least one field must be provided.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/UpdateMovieRequest" },
+              "schema": { "$ref": "#/components/schemas/UpdateConcertRequest" },
               "example": { "currentActive": false }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Updated movie",
+            "description": "Updated concert",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+                "schema": { "$ref": "#/components/schemas/ConcertResponse" }
               }
             }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "404": { "$ref": "#/components/responses/ConcertNotFound" },
           "409": {
-            "description": "Another movie already has this name",
+            "description": "Another concert already has this name",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorResponse" },
                 "example": {
                   "success": false,
-                  "message": "Movie already exists with the provided name"
+                  "message": "Concert already exists with the provided name"
                 }
               }
             }
@@ -353,28 +355,28 @@
         }
       },
       "delete": {
-        "tags": ["Movies"],
-        "operationId": "deleteMovie",
-        "summary": "Delete a movie",
-        "description": "A movie that already has tickets cannot be deleted.",
+        "tags": ["Concerts"],
+        "operationId": "deleteConcert",
+        "summary": "Delete a concert",
+        "description": "A concert that already has tickets cannot be deleted.",
         "responses": {
           "200": {
-            "description": "Movie deleted",
+            "description": "Concert deleted",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+                "schema": { "$ref": "#/components/schemas/ConcertResponse" }
               }
             }
           },
-          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "404": { "$ref": "#/components/responses/ConcertNotFound" },
           "409": {
-            "description": "Movie has tickets and cannot be deleted",
+            "description": "Concert has tickets and cannot be deleted",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorResponse" },
                 "example": {
                   "success": false,
-                  "message": "Movie has tickets and cannot be deleted"
+                  "message": "Concert has tickets and cannot be deleted"
                 }
               }
             }
@@ -384,58 +386,190 @@
         }
       }
     },
-    "/v1/movies/{id}/seats": {
+    "/v1/concerts/{id}/seats": {
       "get": {
-        "tags": ["Movies"],
-        "operationId": "listMovieSeats",
-        "summary": "List a movie's seats",
-        "description": "Returns the movie's seat matrix (10 rows x 6 columns), ordered by row then column. When `date` is given, each seat also says whether it is already booked for that showtime; use the same date value you will send when booking.",
+        "tags": ["Concerts"],
+        "operationId": "listConcertSeats",
+        "summary": "The concert's ticket catalogue",
+        "description": "Returns the concert's seat matrix (10 rows x 6 columns), ordered by row then column, with each seat's tier and price, plus availability counts per tier. When `date` is given, each seat also says whether it is already booked for that show and `heldSeatIds` lists the seats other users are holding right now; use the same date value you will send when booking.",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "Movie id (UUID)",
+            "description": "Concert id (UUID)",
             "schema": { "type": "string", "format": "uuid" }
           },
           {
             "name": "date",
             "in": "query",
             "required": false,
-            "description": "Showtime to check availability for (ISO date-time)",
+            "description": "Show date to check availability for (ISO date-time; the show always starts at 8 PM)",
             "schema": { "type": "string", "format": "date-time" },
-            "example": "2026-01-01T18:00:00.000Z"
+            "example": "2027-01-01T20:00:00.000Z"
           }
         ],
         "responses": {
           "200": {
-            "description": "The movie's seats",
+            "description": "The concert's seats, tier availability and active holds",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SeatListResponse" },
+                "schema": { "$ref": "#/components/schemas/SeatCatalogResponse" },
                 "example": {
                   "success": true,
                   "message": "Seats found",
-                  "data": [
-                    {
-                      "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-                      "row": 1,
-                      "col": 1,
-                      "booked": false
-                    },
-                    {
-                      "id": "c9bf9e57-1685-4c89-bafb-ff5af8bebe75",
-                      "row": 1,
-                      "col": 2,
-                      "booked": true
-                    }
-                  ]
+                  "data": {
+                    "seats": [
+                      {
+                        "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                        "row": 1,
+                        "col": 1,
+                        "tier": "VIP",
+                        "priceCents": 10000,
+                        "booked": false
+                      },
+                      {
+                        "id": "c9bf9e57-1685-4c89-bafb-ff5af8bebe75",
+                        "row": 1,
+                        "col": 2,
+                        "tier": "VIP",
+                        "priceCents": 10000,
+                        "booked": true
+                      }
+                    ],
+                    "tiers": [
+                      { "tier": "VIP", "label": "VIP", "priceCents": 10000, "total": 6, "available": 5 },
+                      { "tier": "FRONT_ROW", "label": "Front Row", "priceCents": 5000, "total": 18, "available": 18 },
+                      { "tier": "GA", "label": "GA", "priceCents": 1000, "total": 36, "available": 36 }
+                    ],
+                    "heldSeatIds": ["c9bf9e57-1685-4c89-bafb-ff5af8bebe75"]
+                  }
                 }
               }
             }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "404": { "$ref": "#/components/responses/ConcertNotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/concerts/{id}/seats/hold": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Concert id (UUID)",
+          "schema": { "type": "string", "format": "uuid" }
+        }
+      ],
+      "post": {
+        "tags": ["Tickets"],
+        "operationId": "holdConcertSeats",
+        "summary": "Hold seats for 2 minutes",
+        "description": "Holds every seat in the body for the user identified by `email`, all-or-nothing, for a fixed 2-minute TTL. Other users see held seats as unavailable and their bookings on them are refused. Re-holding seats the caller already holds refreshes their expiry — the UI calls this every time the selection changes.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/HoldSeatsRequest" },
+              "example": {
+                "email": "john.doe@example.com",
+                "seatIds": [
+                  "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                  "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                ],
+                "date": "2027-01-01T20:00:00.000Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Seats held (or refreshed) until `expiresAt`",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HoldSeatsResponse" },
+                "example": {
+                  "success": true,
+                  "message": "Seats held successfully",
+                  "data": {
+                    "heldSeatIds": [
+                      "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                      "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                    ],
+                    "expiresAt": "2027-01-01T18:02:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": {
+            "description": "No user exists with the given email, or a seat does not belong to this concert",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "409": {
+            "description": "A seat is already booked, held by another user, or the concert is not active. `error.conflictingSeatIds` lists the blocking seats.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": {
+                  "success": false,
+                  "message": "One or more seats are currently held by another user",
+                  "error": {
+                    "conflictingSeatIds": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"]
+                  }
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "delete": {
+        "tags": ["Tickets"],
+        "operationId": "releaseConcertSeatHolds",
+        "summary": "Release this user's seat holds",
+        "description": "Releases the holds the user (identified by `email`) has on the given seats — the checkout was abandoned or the selection changed. Only the holds that still existed are reported as released.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/HoldSeatsRequest" },
+              "example": {
+                "email": "john.doe@example.com",
+                "seatIds": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"],
+                "date": "2027-01-01T20:00:00.000Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Holds released",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ReleaseHoldsResponse" },
+                "example": {
+                  "success": true,
+                  "message": "Seat holds released successfully",
+                  "data": {
+                    "releasedSeatIds": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"]
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/UserNotFound" },
           "429": { "$ref": "#/components/responses/TooManyRequests" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
@@ -445,8 +579,8 @@
       "post": {
         "tags": ["Tickets"],
         "operationId": "bookTicket",
-        "summary": "Book one or more seats for a showtime",
-        "description": "Books one or more seats for the user identified by `email` in the body.\n\nSend `seatIds` with one to ten seats, or the legacy single `seatId` — not both. The booking is **all-or-nothing**: if any seat is unavailable, none is booked and the `409` response lists the conflicting seats in `error.conflictingSeatIds`. `data` is an array of tickets for `seatIds` requests and a single ticket for `seatId` requests.\n\n**Concurrency & idempotency**\n- The `Idempotency-Key` header is **required**. A retry with the same key and body returns the original tickets (`200` + `X-Idempotent-Replay: true`) instead of creating duplicates; the same key with a different body is a `409`.\n- Redis locks per seat+showtime, acquired in a stable order, ensure two users racing for overlapping seats cannot both succeed; the loser receives `409`.\n- A Postgres unique constraint on `(seatId, date)` is the final guard against double-booking, and every seat of a booking is created in a single transaction.\n\nTry sending the same request twice concurrently, or overlapping seats from two users, to observe exactly one `201`.",
+        "summary": "Book one or more seats for a show",
+        "description": "Books one or more seats for the user identified by `email` in the body, charging the total price to their prepaid wallet.\n\nSend `seatIds` with one to ten seats, or the legacy single `seatId` — not both. The booking is **all-or-nothing**: if any seat is unavailable, none is booked and the `409` response lists the conflicting seats in `error.conflictingSeatIds`. `data` is an array of tickets for `seatIds` requests and a single ticket for `seatId` requests.\n\n**Concurrency & idempotency**\n- The `Idempotency-Key` header is **required**. A retry with the same key and body returns the original tickets (`200` + `X-Idempotent-Replay: true`) instead of creating duplicates; the same key with a different body is a `409`.\n- Redis locks per seat+show, acquired in a stable order, ensure two users racing for overlapping seats cannot both succeed; the loser receives `409`.\n- A seat another user is holding (2-minute checkout hold) is refused with `409` until the hold expires or is released.\n- A Postgres unique constraint on `(seatId, date)` is the final guard against double-booking, and every seat of a booking is created in a single transaction.\n\n**Wallet**\n- The total price of the seats (by tier) is charged atomically with the booking; a wallet that cannot cover it answers `402` with `error: { totalCents, walletBalanceCents }` and nothing is sold.\n\nTry sending the same request twice concurrently, or overlapping seats from two users, to observe exactly one `201`.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -467,21 +601,21 @@
                   "summary": "Book several seats at once",
                   "value": {
                     "email": "john.doe@example.com",
-                    "movieId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                    "concertId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
                     "seatIds": [
                       "3fa85f64-5717-4562-b3fc-2c963f66afa6",
                       "7c9e6679-7425-40de-944b-e07fc1f90ae7"
                     ],
-                    "date": "2026-01-01T18:00:00.000Z"
+                    "date": "2027-01-01T20:00:00.000Z"
                   }
                 },
                 "singleSeat": {
                   "summary": "Book one seat (legacy shape)",
                   "value": {
                     "email": "john.doe@example.com",
-                    "movieId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                    "concertId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
                     "seatId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-                    "date": "2026-01-01T18:00:00.000Z"
+                    "date": "2027-01-01T20:00:00.000Z"
                   }
                 }
               }
@@ -490,7 +624,7 @@
         },
         "responses": {
           "201": {
-            "description": "New booking created",
+            "description": "New booking created; the wallet was charged the total",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/BookTicketResponse" }
@@ -559,8 +693,21 @@
               }
             }
           },
+          "402": {
+            "description": "The wallet cannot cover the total — nothing was sold and nothing was charged",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": {
+                  "success": false,
+                  "message": "Insufficient wallet balance",
+                  "error": { "totalCents": 10000, "walletBalanceCents": 200 }
+                }
+              }
+            }
+          },
           "404": {
-            "description": "A seat does not exist, does not belong to the given movie, or no user exists with the given email",
+            "description": "A seat does not exist, does not belong to the given concert, or no user exists with the given email",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorResponse" },
@@ -569,7 +716,7 @@
                     "summary": "Unknown seat",
                     "value": {
                       "success": false,
-                      "message": "Seat not found for this movie"
+                      "message": "Seat not found for this concert"
                     }
                   },
                   "userNotFound": {
@@ -584,7 +731,7 @@
             }
           },
           "409": {
-            "description": "A seat is already booked for this showtime (nothing is booked), the movie is not active, the idempotency key was reused with a different payload, or an identical booking is still in progress. `error.conflictingSeatIds` lists the blocking seats when they are known; `error` is omitted otherwise.",
+            "description": "A seat is already booked or held by another user for this show (nothing is booked), the concert is not active, the idempotency key was reused with a different payload, or an identical booking is still in progress. `error.conflictingSeatIds` lists the blocking seats when they are known; `error` is omitted otherwise.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorResponse" },
@@ -594,6 +741,16 @@
                     "value": {
                       "success": false,
                       "message": "One or more seats are already booked for this showtime",
+                      "error": {
+                        "conflictingSeatIds": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"]
+                      }
+                    }
+                  },
+                  "seatHeld": {
+                    "summary": "Seat held by another user",
+                    "value": {
+                      "success": false,
+                      "message": "One or more seats are currently held by another user",
                       "error": {
                         "conflictingSeatIds": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"]
                       }
@@ -624,10 +781,10 @@
                     }
                   },
                   "inactive": {
-                    "summary": "Movie not bookable",
+                    "summary": "Concert not bookable",
                     "value": {
                       "success": false,
-                      "message": "Movie is not active for booking"
+                      "message": "Concert is not active for booking"
                     }
                   }
                 }
@@ -644,7 +801,7 @@
         "tags": ["Tickets"],
         "operationId": "getMyTickets",
         "summary": "List a user's tickets",
-        "description": "Returns the tickets of the user identified by `email`, in showtime order.",
+        "description": "Returns the tickets of the user identified by `email`, in show order.",
         "parameters": [
           {
             "name": "email",
@@ -716,7 +873,7 @@
         "tags": ["Tickets"],
         "operationId": "cancelTicket",
         "summary": "Cancel a ticket",
-        "description": "Deletes the ticket, freeing the seat for that showtime. The ticket must belong to the user identified by `email`.",
+        "description": "Deletes the ticket, freeing the seat for that show and refunding the price paid to the owner's wallet. The ticket must belong to the user identified by `email`.",
         "parameters": [
           {
             "name": "email",
@@ -729,7 +886,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Ticket cancelled",
+            "description": "Ticket cancelled; the price was refunded",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/TicketResponse" }
@@ -747,11 +904,11 @@
   },
   "components": {
     "parameters": {
-      "MovieId": {
+      "ConcertId": {
         "name": "id",
         "in": "path",
         "required": true,
-        "description": "Movie id (UUID)",
+        "description": "Concert id (UUID)",
         "schema": { "type": "string", "format": "uuid" }
       },
       "TicketId": {
@@ -774,7 +931,7 @@
                 "value": {
                   "success": false,
                   "message": "Validation error",
-                  "error": [{ "path": "name", "message": "Movie name is required" }]
+                  "error": [{ "path": "name", "message": "Concert name is required" }]
                 }
               },
               "invalidJson": {
@@ -803,12 +960,12 @@
           }
         }
       },
-      "MovieNotFound": {
-        "description": "No movie with this id",
+      "ConcertNotFound": {
+        "description": "No concert with this id",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/ErrorResponse" },
-            "example": { "success": false, "message": "Movie not found" }
+            "example": { "success": false, "message": "Concert not found" }
           }
         }
       },
@@ -866,7 +1023,7 @@
           },
           "error": {
             "nullable": true,
-            "description": "Validation issues (`400` responses) as a list of `{ path, message }`, or the conflicting seats (`409` booking responses) as `{ conflictingSeatIds }`. Omitted when there is no detail."
+            "description": "Validation issues (`400` responses) as a list of `{ path, message }`, the conflicting seats (`409` booking responses) as `{ conflictingSeatIds }`, or the wallet shortfall (`402`) as `{ totalCents, walletBalanceCents }`. Omitted when there is no detail."
           }
         }
       },
@@ -884,6 +1041,7 @@
                     "items": { "$ref": "#/components/schemas/ValidationIssue" }
                   },
                   { "$ref": "#/components/schemas/SeatConflict" },
+                  { "$ref": "#/components/schemas/BalanceShortfall" },
                   { "type": "string" }
                 ]
               }
@@ -893,13 +1051,30 @@
       },
       "SeatConflict": {
         "type": "object",
-        "description": "Returned with `409` when some of the requested seats cannot be booked; none of them is.",
+        "description": "Returned with `409` when some of the requested seats cannot be booked or held; none of them is.",
         "required": ["conflictingSeatIds"],
         "properties": {
           "conflictingSeatIds": {
             "type": "array",
             "items": { "type": "string", "format": "uuid" },
-            "description": "Seats that are already booked or are being booked by another request"
+            "description": "Seats that are already booked, held by another user, or being booked by another request"
+          }
+        }
+      },
+      "BalanceShortfall": {
+        "type": "object",
+        "description": "Returned with `402` when the wallet cannot cover the booking.",
+        "required": ["totalCents", "walletBalanceCents"],
+        "properties": {
+          "totalCents": {
+            "type": "integer",
+            "description": "Total price of the requested seats, in USD cents",
+            "example": 10000
+          },
+          "walletBalanceCents": {
+            "type": "integer",
+            "description": "The user's wallet balance at that moment, in USD cents",
+            "example": 200
           }
         }
       },
@@ -937,12 +1112,17 @@
       },
       "UserProfile": {
         "type": "object",
-        "required": ["id", "email"],
+        "required": ["id", "email", "walletBalance"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "firstName": { "type": "string", "nullable": true },
           "lastName": { "type": "string", "nullable": true },
-          "email": { "type": "string", "format": "email" }
+          "email": { "type": "string", "format": "email" },
+          "walletBalance": {
+            "type": "integer",
+            "description": "Prepaid balance in USD cents. Booking charges it; cancelling a ticket refunds the price paid.",
+            "example": 50000
+          }
         }
       },
       "UserProfileResponse": {
@@ -957,26 +1137,31 @@
           }
         ]
       },
-      "Movie": {
+      "TicketTier": {
+        "type": "string",
+        "description": "Price tier of a seat: row 1 is VIP, rows 2-4 are Front Row, rows 5+ are General Admission.",
+        "enum": ["VIP", "FRONT_ROW", "GA"]
+      },
+      "Concert": {
         "type": "object",
         "required": ["id", "name", "currentActive", "createdAt", "updatedAt", "_count"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
-          "name": { "type": "string", "example": "Man" },
+          "name": { "type": "string", "example": "Neon Skyline Tour" },
           "start": {
             "type": "string",
             "format": "date-time",
             "nullable": true,
-            "description": "Release/start date",
-            "example": "2026-01-01T00:00:00.000Z"
+            "description": "Concert/start date",
+            "example": "2027-01-01T00:00:00.000Z"
           },
           "currentActive": { "type": "boolean", "example": true },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
-          "_count": { "$ref": "#/components/schemas/MovieCounts" }
+          "_count": { "$ref": "#/components/schemas/ConcertCounts" }
         }
       },
-      "MovieCounts": {
+      "ConcertCounts": {
         "type": "object",
         "required": ["seat", "tickets"],
         "properties": {
@@ -988,19 +1173,19 @@
           "tickets": { "type": "integer", "example": 3 }
         }
       },
-      "MovieResponse": {
+      "ConcertResponse": {
         "allOf": [
           { "$ref": "#/components/schemas/ApiResponse" },
           {
             "type": "object",
             "properties": {
               "success": { "type": "boolean", "enum": [true] },
-              "data": { "$ref": "#/components/schemas/Movie" }
+              "data": { "$ref": "#/components/schemas/Concert" }
             }
           }
         ]
       },
-      "MovieListResponse": {
+      "ConcertListResponse": {
         "allOf": [
           { "$ref": "#/components/schemas/ApiResponse" },
           {
@@ -1009,61 +1194,150 @@
               "success": { "type": "boolean", "enum": [true] },
               "data": {
                 "type": "array",
-                "items": { "$ref": "#/components/schemas/Movie" }
+                "items": { "$ref": "#/components/schemas/Concert" }
               }
             }
           }
         ]
       },
-      "CreateMovieRequest": {
+      "CreateConcertRequest": {
         "type": "object",
         "required": ["name"],
         "properties": {
           "name": {
             "type": "string",
             "minLength": 2,
-            "description": "Unique movie name (trimmed)",
-            "example": "Man"
+            "description": "Unique concert name (trimmed)",
+            "example": "Neon Skyline Tour"
           },
           "start": {
             "type": "string",
             "format": "date",
-            "description": "Release/start date (ISO date string)",
-            "example": "2026-01-01"
+            "description": "Concert/start date (ISO date string)",
+            "example": "2027-01-01"
           },
           "currentActive": {
             "type": "boolean",
             "default": true,
-            "description": "Whether the movie is open for booking",
+            "description": "Whether the concert is open for booking",
             "example": true
           }
         }
       },
-      "UpdateMovieRequest": {
+      "UpdateConcertRequest": {
         "type": "object",
         "description": "All fields optional, but at least one must be provided.",
         "minProperties": 1,
         "properties": {
-          "name": { "type": "string", "minLength": 2, "example": "Logic On" },
-          "start": { "type": "string", "format": "date", "example": "2026-02-01" },
+          "name": { "type": "string", "minLength": 2, "example": "Golden Hour Live" },
+          "start": { "type": "string", "format": "date", "example": "2027-02-01" },
           "currentActive": { "type": "boolean", "example": false }
         }
       },
       "Seat": {
         "type": "object",
-        "required": ["id", "row", "col"],
+        "required": ["id", "row", "col", "tier", "priceCents"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "row": { "type": "integer", "minimum": 1, "maximum": 10, "example": 1 },
           "col": { "type": "integer", "minimum": 1, "maximum": 6, "example": 1 },
+          "tier": { "$ref": "#/components/schemas/TicketTier" },
+          "priceCents": {
+            "type": "integer",
+            "description": "Price of the seat's tier, in USD cents",
+            "example": 10000
+          },
           "booked": {
             "type": "boolean",
-            "description": "Whether the seat already has a ticket for the requested showtime. Present only when the `date` query parameter was supplied.",
+            "description": "Whether the seat already has a ticket for the requested show. Present only when the `date` query parameter was supplied.",
             "example": false
           }
         }
       },
-      "SeatListResponse": {
+      "TierAvailability": {
+        "type": "object",
+        "required": ["tier", "label", "priceCents", "total", "available"],
+        "description": "Availability of one tier for the requested show.",
+        "properties": {
+          "tier": { "$ref": "#/components/schemas/TicketTier" },
+          "label": { "type": "string", "description": "Human-facing tier name", "example": "Front Row" },
+          "priceCents": {
+            "type": "integer",
+            "description": "Tier price in USD cents",
+            "example": 5000
+          },
+          "total": {
+            "type": "integer",
+            "description": "Seats of this tier in the concert's seat matrix",
+            "example": 18
+          },
+          "available": {
+            "type": "integer",
+            "description": "Seats of this tier still free for the show (equals `total` when no show date was requested)",
+            "example": 17
+          }
+        }
+      },
+      "SeatCatalog": {
+        "type": "object",
+        "description": "The concert's ticket catalogue for a show date.",
+        "required": ["seats", "tiers"],
+        "properties": {
+          "seats": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Seat" }
+          },
+          "tiers": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/TierAvailability" }
+          },
+          "heldSeatIds": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" },
+            "description": "Seats with an active 2-minute hold (whoever holds them). Present only when the `date` query parameter was supplied.",
+            "example": ["c9bf9e57-1685-4c89-bafb-ff5af8bebe75"]
+          }
+        }
+      },
+      "SeatCatalogResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": { "$ref": "#/components/schemas/SeatCatalog" }
+            }
+          }
+        ]
+      },
+      "HoldSeatsRequest": {
+        "type": "object",
+        "required": ["email", "seatIds", "date"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Email of the user the holds belong to",
+            "example": "john.doe@example.com"
+          },
+          "seatIds": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" },
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "description": "Seats to hold for 2 minutes"
+          },
+          "date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Show date the seats are held for",
+            "example": "2027-01-01T20:00:00.000Z"
+          }
+        }
+      },
+      "HoldSeatsResponse": {
         "allOf": [
           { "$ref": "#/components/schemas/ApiResponse" },
           {
@@ -1071,8 +1345,43 @@
             "properties": {
               "success": { "type": "boolean", "enum": [true] },
               "data": {
-                "type": "array",
-                "items": { "$ref": "#/components/schemas/Seat" }
+                "type": "object",
+                "required": ["heldSeatIds", "expiresAt"],
+                "properties": {
+                  "heldSeatIds": {
+                    "type": "array",
+                    "items": { "type": "string", "format": "uuid" },
+                    "description": "Seats now held by the user"
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "When the holds expire (2 minutes from now)",
+                    "example": "2027-01-01T18:02:00.000Z"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ReleaseHoldsResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": {
+                "type": "object",
+                "required": ["releasedSeatIds"],
+                "properties": {
+                  "releasedSeatIds": {
+                    "type": "array",
+                    "items": { "type": "string", "format": "uuid" },
+                    "description": "Holds that still existed and were released"
+                  }
+                }
               }
             }
           }
@@ -1081,7 +1390,7 @@
       "BookTicketRequest": {
         "type": "object",
         "description": "Seats are sent either as `seatIds` (one or more, booked all-or-nothing) or as the legacy single `seatId` — exactly one of the two.",
-        "required": ["email", "movieId", "date"],
+        "required": ["email", "concertId", "date"],
         "anyOf": [{ "required": ["seatId"] }, { "required": ["seatIds"] }],
         "not": { "required": ["seatId", "seatIds"] },
         "properties": {
@@ -1091,15 +1400,15 @@
             "description": "Email of the user the tickets are booked for",
             "example": "john.doe@example.com"
           },
-          "movieId": {
+          "concertId": {
             "type": "string",
             "format": "uuid",
-            "description": "Movie the seats belong to"
+            "description": "Concert the seats belong to"
           },
           "seatId": {
             "type": "string",
             "format": "uuid",
-            "description": "Single seat (from the movie's seat arrangement) to book. Legacy shape — the response `data` is a single ticket."
+            "description": "Single seat (from the concert's seat arrangement) to book. Legacy shape — the response `data` is a single ticket."
           },
           "seatIds": {
             "type": "array",
@@ -1107,37 +1416,53 @@
             "minItems": 1,
             "maxItems": 10,
             "uniqueItems": true,
-            "description": "Seats (from the movie's seat arrangement) to book together, all-or-nothing. The response `data` is an array of tickets in the same order."
+            "description": "Seats (from the concert's seat arrangement) to book together, all-or-nothing. The response `data` is an array of tickets in the same order."
           },
           "date": {
             "type": "string",
             "format": "date-time",
-            "description": "Showtime to book the seats for",
-            "example": "2026-01-01T18:00:00.000Z"
+            "description": "Show date to book the seats for — the show always starts at 8 PM",
+            "example": "2027-01-01T20:00:00.000Z"
           }
         }
       },
       "Ticket": {
         "type": "object",
-        "required": ["id", "date", "createdAt", "updatedAt", "userId", "movieId", "seatId"],
+        "required": [
+          "id",
+          "date",
+          "tier",
+          "priceCents",
+          "createdAt",
+          "updatedAt",
+          "userId",
+          "concertId",
+          "seatId"
+        ],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "date": {
             "type": "string",
             "format": "date-time",
-            "description": "Showtime",
-            "example": "2026-01-01T18:00:00.000Z"
+            "description": "Showtime (always 8 PM of the chosen date)",
+            "example": "2027-01-01T20:00:00.000Z"
+          },
+          "tier": { "$ref": "#/components/schemas/TicketTier" },
+          "priceCents": {
+            "type": "integer",
+            "description": "Price actually paid, in USD cents — a snapshot at booking time",
+            "example": 10000
           },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
           "userId": { "type": "string", "format": "uuid" },
-          "movieId": { "type": "string", "format": "uuid" },
+          "concertId": { "type": "string", "format": "uuid" },
           "seatId": { "type": "string", "format": "uuid" },
-          "movie": {
+          "concert": {
             "nullable": true,
             "type": "object",
             "required": ["name"],
-            "properties": { "name": { "type": "string", "example": "Man" } }
+            "properties": { "name": { "type": "string", "example": "Neon Skyline Tour" } }
           },
           "seat": {
             "nullable": true,

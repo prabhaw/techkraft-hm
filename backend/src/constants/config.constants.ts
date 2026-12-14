@@ -7,10 +7,60 @@ export const RATE_LIMIT = {
 
 export const BCRYPT_SALT_ROUNDS = 10;
 
-// Seat matrix generated for every movie: 10 rows x 6 columns (60 seats).
+// Seat matrix generated for every concert: 10 rows x 6 columns (60 seats).
 export const SEAT_MATRIX = {
   ROWS: 10,
   COLS: 6,
+} as const;
+
+// ---------------------------------------------------------------------------
+// Ticket catalog — tiers, prices and the seat rows they cover.
+//
+// Prices are integer USD cents so money never goes through floating point:
+//   VIP = $100.00, Front Row = $50.00, GA = $10.00.
+// Row 1 is VIP, rows 2-4 are Front Row, every row behind is General Admission.
+// ---------------------------------------------------------------------------
+export const TICKET_TIERS = {
+  VIP: {
+    label: 'VIP',
+    priceCents: 10_000,
+    // [firstRow, lastRow], inclusive and 1-based.
+    rows: { from: 1, to: 1 },
+  },
+  FRONT_ROW: {
+    label: 'Front Row',
+    priceCents: 5_000,
+    rows: { from: 2, to: 4 },
+  },
+  GA: {
+    label: 'GA',
+    priceCents: 1_000,
+    rows: { from: 5, to: SEAT_MATRIX.ROWS },
+  },
+} as const;
+
+export type TicketTierName = keyof typeof TICKET_TIERS;
+
+/** Tier of a seat by its 1-based row (row 1 VIP, rows 2-4 Front Row, rest GA). */
+export const tierForRow = (row: number): TicketTierName => {
+  if (row <= TICKET_TIERS.VIP.rows.to) {
+    return 'VIP';
+  }
+  if (row <= TICKET_TIERS.FRONT_ROW.rows.to) {
+    return 'FRONT_ROW';
+  }
+  return 'GA';
+};
+
+// A concert has one show per day and it always starts at 8 PM. Only the date is
+// chosen — the time is fixed, so no request ever carries a time of day.
+export const SHOWTIME_HOUR = 20;
+
+// How long a seat selected in the UI stays held for the user that picked it.
+// The hold is a Redis key with a TTL: it disappears on its own, is released on
+// booking or cancel, and other users see the seat as unavailable meanwhile.
+export const SEAT_HOLD = {
+  TTL_SECONDS: 120,
 } as const;
 
 // Ticket booking concurrency controls (see TicketService).

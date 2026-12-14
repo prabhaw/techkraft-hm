@@ -1,10 +1,19 @@
-# Techkraft — Movie Booking
+# Techkraft — Concert Booking
 
-Full-stack movie ticket booking app:
+Full-stack concert ticket booking app:
 
 - **frontend/** — React 18 + Vite + TypeScript + Tailwind
 - **backend/** — Express 5 + Prisma 7 + Zod (ESM), PostgreSQL and Redis
 - **compose.yml** — runs everything (frontend, API, migrations, two databases, Redis) with one command
+
+## Features
+
+- **Ticket catalogue & tiers** — every concert seat belongs to a price tier: **VIP $100** (row 1), **Front Row $50** (rows 2–4), **GA $10** (rows 5+). Prices are integer US cents everywhere; a single wallet in USD serves buyers from anywhere.
+- **Availability** — the seat map shows every seat with its tier and price, availability counts per tier, and the seats other users are holding.
+- **Booking** — pick a day and seats, and book them (1–10 seats per request, all-or-nothing). The total is charged to the user's prepaid wallet; cancelling a ticket refunds the price paid.
+- **Seat holds** — selecting seats holds them for **2 minutes** while the user checks out. Other users see held seats as unavailable and their bookings on them are refused; the hold disappears on booking, release or expiry.
+- **No double-booking** — per-seat Redis locks + an `Idempotency-Key` header + a Postgres unique constraint on `(seatId, date)` make it impossible for two users to book the same seat, even under retries. See **[DOUBLE_BOOKING.md](./DOUBLE_BOOKING.md)** for how each layer works and `demo-double-booking.sh` to watch it live.
+- **Shows** — one show per day, always at **8 PM**; only the day is chosen.
 
 ## Requirements
 
@@ -48,18 +57,21 @@ The first run builds three images (frontend, api, migrate) and takes a few minut
 | Backend API | <http://localhost:4000> |
 | API health check | <http://localhost:4000/heartbeat> |
 
-The API routes are mounted under `/v1`: `/v1/movies`, `/v1/users`, `/v1/tickets`.
+The API routes are mounted under `/v1`: `/v1/concerts`, `/v1/users`, `/v1/tickets`.
 
 ### Seeded data
 
-The `migrate` service seeds the database on first run: two roles, two users, and 10 movies with a 10 × 6 seat matrix each. It is idempotent, so restarts do not create duplicates. Seeded users:
+The `migrate` service seeds the database on first run: two roles, five users with wallets, and 10 concerts with a tiered 10 × 6 seat matrix each (row 1 VIP, rows 2–4 Front Row, rows 5+ GA). It is idempotent, so restarts do not create duplicates. Seeded users:
 
-| Email | Role |
-| --- | --- |
-| `john.doe@example.com` | admin |
-| `prabhaw.soti@example.com` | user |
+| Email | Role | Wallet |
+| --- | --- | --- |
+| `john.doe@example.com` | admin | $500 |
+| `prabhaw.soti@example.com` | user | $200 |
+| `alice.walker@example.com` | user | $50 |
+| `bob.miller@example.com` | user | $10 |
+| `charlie.ray@example.com` | user | $2 |
 
-Sign-in takes the email address only — the app has no password field.
+Sign-in takes the email address only — the app has no password field. The wallet is what booking charges: with $2, Charlie can afford nothing but a taste of what saving up feels like.
 
 ## Environment files
 
@@ -145,3 +157,27 @@ The dev server calls `VITE_APP_API_URL` directly, so the backend must be running
 
 Other frontend scripts: `pnpm test`, `pnpm run lint`, `pnpm run check-types`, `pnpm run build`.
 
+## API sketch
+
+```
+GET    /v1/concerts?search=&currentActive=   list concerts
+GET    /v1/concerts/:id                      one concert
+POST   /v1/concerts                          create a concert (with its seat matrix)
+PATCH  /v1/concerts/:id                      update a concert
+DELETE /v1/concerts/:id                      delete a concert
+
+GET    /v1/concerts/:id/seats?date=          seat catalogue: seats (tier + price),
+                                             per-tier availability, heldSeatIds
+POST   /v1/concerts/:id/seats/hold           hold seats for 2 minutes
+DELETE /v1/concerts/:id/seats/hold           release this user's holds
+
+POST   /v1/tickets                           book seats (Idempotency-Key header,
+                                             charges the wallet, 402 on a short one)
+GET    /v1/tickets/mine?email=               the user's tickets
+DELETE /v1/tickets/:id?email=                cancel a ticket (refunds the wallet)
+
+GET    /v1/users/profile?email=              profile incl. wallet balance
+POST   /v1/users/register                    register (wallet starts at $0)
+```
+
+The full contract, with examples for every response, lives in `frontend/openapi.json`.

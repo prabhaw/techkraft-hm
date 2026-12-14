@@ -7,30 +7,34 @@ import {
   SeatForBooking,
 } from '../types/ticket.types.js';
 
-// Fields returned for every ticket query, with the movie name and seat
+// Fields returned for every ticket query, with the concert name and seat
 // coordinates joined in so the client does not need follow-up requests.
 const ticketSelect = {
   id: true,
   date: true,
+  tier: true,
+  priceCents: true,
   createdAt: true,
   updatedAt: true,
   userId: true,
-  movieId: true,
+  concertId: true,
   seatId: true,
-  movie: { select: { name: true } },
+  concert: { select: { name: true } },
   seat: { select: { row: true, col: true } },
 } satisfies Prisma.TicketSelect;
 
-// Scalar columns of an inserted ticket. The movie name and seat coordinates
+// Scalar columns of an inserted ticket. The concert name and seat coordinates
 // are attached by the service from the seat lookup it already performed, so
 // the insert does not need a follow-up join to build the response.
 const createdTicketSelect = {
   id: true,
   date: true,
+  tier: true,
+  priceCents: true,
   createdAt: true,
   updatedAt: true,
   userId: true,
-  movieId: true,
+  concertId: true,
   seatId: true,
 } satisfies Prisma.TicketSelectCreateManyAndReturn;
 
@@ -43,6 +47,17 @@ export class ClaimLostError extends Error {
   constructor() {
     super('Idempotency claim was taken over by another request');
     this.name = 'ClaimLostError';
+  }
+}
+
+/**
+ * Thrown when the wallet cannot cover the booking. The conditional deduction
+ * matched no row and the transaction rolled back, so nothing was sold.
+ */
+export class InsufficientBalanceError extends Error {
+  constructor() {
+    super('Insufficient wallet balance');
+    this.name = 'InsufficientBalanceError';
   }
 }
 
@@ -61,10 +76,20 @@ export class TicketRepository {
     });
   }
 
+  /** The user's current wallet balance, in USD cents. */
+  async findWalletBalance(userId: string): Promise<number> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { walletBalance: true },
+    });
+    return user?.walletBalance ?? 0;
+  }
+
   /**
    * One query for everything the booking needs to know about the requested
-   * seats: that they exist, which movie they belong to, whether that movie is
-   * bookable, and whether the seats are already taken for the showtime.
+   * seats: that they exist, which concert they belong to, their price tier,
+   * whether that concert is bookable, and whether the seats are already taken
+   * for the showtime.
    *
    * Merging the checks means a seat that is already sold is rejected before
    * any lock is taken — the common "contention" case costs one indexed read
@@ -77,8 +102,9 @@ export class TicketRepository {
         id: true,
         row: true,
         col: true,
-        movieId: true,
-        movie: { select: { name: true, currentActive: true } },
+        tier: true,
+        concertId: true,
+        concert: { select: { name: true, currentActive: true } },
         tickets: { where: { date }, select: { id: true } },
       },
     });
@@ -113,9 +139,19 @@ export class TicketRepository {
   }
 
   /**
-   * Insert every ticket and mark the idempotency claim completed in a single
-   * transaction — two statements, one commit.
+   * Charge the wallet, insert every ticket and mark the idempotency claim
+   * completed in a single transaction — three statements, one commit.
    *
+   * This is the last line of defence against double-booking (see
+   * DOUBLE_BOOKING.md): whatever happened in the layers above, the unique
+   * constraint on (seatId, date) rejects a duplicate here — and because the
+   * charge, the insert and the claim completion share one transaction, a
+   * rejected booking rolls back in full. A lost race never charges a wallet
+   * or completes a claim.
+   *
+   * - The charge is a conditional update: it matches only while the balance
+   *   still covers the total, so two bookings racing for the same wallet
+   *   cannot both spend it, and a short balance simply matches nothing.
    * - The insert is one multi-row statement, so booking ten seats is one round
    *   trip and a duplicate seat aborts the whole statement (all-or-nothing)
    *   instead of leaving a partial booking behind.
@@ -124,15 +160,38 @@ export class TicketRepository {
    *   a crash between the two is impossible.
    */
   async createTickets(params: CreateTicketsParams): Promise<CreatedTicketRow[]> {
-    const { userId, movieId, seatIds, date, claim } = params;
+    const { userId, concertId, seatIds, seatPrices, totalCents, date, claim } = params;
 
     return this.prisma.$transaction(async tx => {
+      // Compare-and-set on the balance: the decrement only happens when the
+      // wallet still covers the total. A concurrent booking that spends the
+      // balance first leaves this one matching nothing.
+      const { count } = await tx.user.updateMany({
+        where: { id: userId, walletBalance: { gte: totalCents } },
+        data: { walletBalance: { decrement: totalCents } },
+      });
+
+      if (count !== 1) {
+        throw new InsufficientBalanceError();
+      }
+
+      const priceBySeatId = new Map(seatPrices.map(seatPrice => [seatPrice.seatId, seatPrice]));
       const created = await tx.ticket.createManyAndReturn({
-        data: seatIds.map(seatId => ({ userId, movieId, seatId, date })),
+        data: seatIds.map(seatId => {
+          const seatPrice = priceBySeatId.get(seatId);
+          return {
+            userId,
+            concertId,
+            seatId,
+            date,
+            tier: seatPrice?.tier ?? 'GA',
+            priceCents: seatPrice?.priceCents ?? 0,
+          };
+        }),
         select: createdTicketSelect,
       });
 
-      const { count } = await tx.idempotencyRecord.updateMany({
+      const { count: completedCount } = await tx.idempotencyRecord.updateMany({
         // Compare-and-set: only the request that still owns the claim may
         // complete it. If the claim expired and was taken over meanwhile, the
         // update matches nothing and the whole transaction rolls back.
@@ -149,7 +208,7 @@ export class TicketRepository {
         },
       });
 
-      if (count !== 1) {
+      if (completedCount !== 1) {
         throw new ClaimLostError();
       }
 
@@ -157,10 +216,29 @@ export class TicketRepository {
     });
   }
 
-  async deleteTicket(ticketId: string) {
-    return this.prisma.ticket.delete({
-      where: { id: ticketId },
-      select: ticketSelect,
+  /**
+   * Cancel a ticket and refund its price to the owner's wallet, atomically.
+   * Returns the deleted ticket, or null when it does not exist.
+   */
+  async cancelTicket(ticketId: string) {
+    return this.prisma.$transaction(async tx => {
+      const ticket = await tx.ticket.findUnique({
+        where: { id: ticketId },
+        select: ticketSelect,
+      });
+      if (!ticket) {
+        return null;
+      }
+
+      await tx.ticket.delete({ where: { id: ticketId } });
+
+      // Refund exactly what was paid — the price snapshot on the ticket.
+      await tx.user.update({
+        where: { id: ticket.userId },
+        data: { walletBalance: { increment: ticket.priceCents } },
+      });
+
+      return ticket;
     });
   }
 
