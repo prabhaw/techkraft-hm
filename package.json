@@ -4,11 +4,18 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "prepare": "husky"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
+  "lint-staged": {
+    "*.ts": [
+      "eslint --fix",
+      "prettier --write"
+    ]
+  },
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
@@ -19,6 +26,8 @@
   "packageManager": "pnpm@12.29.0",
   "type": "module",
   "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
     "npm-run-all": "^4.1.5"
   }
 }
