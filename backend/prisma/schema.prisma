@@ -7,3 +7,106 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+model User {
+  id        String   @id @default(uuid())
+  firstName String?
+  lastName  String?
+  email     String   @unique
+  // Role assigned to the user (admin, user, ...). Kept as a separate model so a
+  // role can be renamed or deactivated without touching user rows.
+  roleId    String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tickets   Ticket[]
+
+  // Relationships
+  role Roles? @relation(fields: [roleId], references: [id])
+}
+
+// Roles a user can be assigned (admin, user, ...).
+model Roles {
+  id     String  @id @default(uuid())
+  name   String  @unique
+  active Boolean @default(true)
+  user   User[]
+}
+
+model Movie {
+  id            String            @id @default(uuid())
+  // Unique so a movie is not created twice — lets the seed upsert on name.
+  name          String            @unique
+  start         DateTime?         @db.Date
+  currentActive Boolean
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  seat          SeatArrangement[]
+  tickets       Ticket[]
+}
+
+model SeatArrangement {
+  id      String   @id @default(uuid())
+  row     Int
+  col     Int
+  movieId String?
+  movie   Movie?   @relation(fields: [movieId], references: [id])
+  tickets Ticket[]
+
+  @@unique([movieId, row, col])
+}
+
+/// Durable idempotency records for booking requests — one row per
+/// (userId, Idempotency-Key). A request claims its key before it starts and
+/// marks it completed in the same transaction that inserts the tickets, so a
+/// crash can never leave booked seats without a record to replay.
+///
+/// Deliberately not related to User: records are short-lived (24h), and a
+/// foreign key would make deleting a user fail on leftover records.
+model IdempotencyRecord {
+  id          String @id @default(uuid())
+  userId      String
+  key         String
+  // SHA-256 of the booking payload — detects a key reused with other seats.
+  fingerprint String
+  // 'in_progress' while the owning request works, 'completed' afterwards.
+  status      String
+  // Identifies the request that owns an in-progress claim.
+  claimToken  String?
+  // Ids of the booked tickets, in booking order. Set once completed.
+  ticketIds   String[] @default([])
+
+  // When an in-progress claim may be taken over (its owner crashed).
+  claimExpiresAt DateTime
+  // When the record stops being valid and the key may be reused.
+  expiresAt      DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // One record per user per key — the constraint that makes claiming atomic.
+  @@unique([userId, key])
+  // Supports pruning expired records.
+  @@index([expiresAt])
+}
+
+model Ticket {
+  id        String   @id @default(uuid())
+  date      DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+
+  movieId String
+  movie   Movie  @relation(fields: [movieId], references: [id])
+
+  seatId String
+  seat   SeatArrangement @relation(fields: [seatId], references: [id], onDelete: Cascade)
+
+  // One ticket per seat per showtime — the database-level guard that makes
+  // double-booking impossible even if the Redis lock is bypassed or fails.
+  @@unique([seatId, date])
+  @@index([userId, date])
+}
