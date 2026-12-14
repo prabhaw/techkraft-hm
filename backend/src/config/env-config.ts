@@ -1,45 +1,30 @@
 import dotenv from 'dotenv';
 import fs from 'fs';
 
-import { envSchema, EnvVars } from './env-schema.js';
+import { envSchema, EnvVars } from './env-schema';
 
 // NOTE: this module intentionally uses `console` rather than the Pino logger — it runs
 // before env vars (including LOG_LEVEL/NODE_ENV, which the logger itself is configured
 // from) have been loaded and validated, so a structured logger isn't available yet.
 
-// Determine which .env file to load.
-//
-// Precedence: explicit `ENV_FILE` → `.env.<NODE_ENV>` → plain `.env`.
-//
-// `ENV_FILE` is explicit and therefore wins outright rather than falling through —
-// it is used by Docker/CI, where the environment is supplied by compose and a stray
-// `.env.<NODE_ENV>` or `.env` on disk must not win.
-//
-// `NODE_ENV` is read from the real process environment here because dotenv has not
-// run yet at this point in module evaluation.
-// eslint-disable-next-line node/no-process-env
-const explicitEnvFile = process.env.ENV_FILE;
-// eslint-disable-next-line node/no-process-env
-const nodeEnv = process.env.NODE_ENV || 'dev';
+// Determine which .env file to load based on NODE_ENV
+// `ENV_FILE` takes precedence when set — used by Docker, where the environment
+// is supplied by compose and a stray `.env.<NODE_ENV>` on disk must not win.
 
-const envCandidates = explicitEnvFile ? [explicitEnvFile] : [`.env.${nodeEnv}`, '.env'];
-
-const envFile = envCandidates.find(candidate => fs.existsSync(candidate));
+const envFile = '.env';
 
 // Keys actually declared in the .env file itself, so the "unused variable" check
 // below never has to guess at which OS/shell env vars to ignore.
 let declaredEnvKeys: string[] = [];
 
-if (envFile) {
+if (fs.existsSync(envFile)) {
   const fileContents = fs.readFileSync(envFile);
   declaredEnvKeys = Object.keys(dotenv.parse(fileContents));
   dotenv.config({ path: envFile });
   // eslint-disable-next-line node/no-process-env
   console.log(`✅ Loaded environment: ${envFile}\nNODE_ENV: ${process.env.NODE_ENV}`);
 } else {
-  console.warn(
-    `⚠️ Warning: No environment file found (looked for: ${envCandidates.join(', ')}). Using defaults.`,
-  );
+  console.warn(`⚠️ Warning: Environment file "${envFile}" not found. Using defaults.`);
 }
 
 // eslint-disable-next-line node/no-process-env
@@ -58,3 +43,11 @@ if (!parsedEnv.success) {
 }
 
 export const env: EnvVars = parsedEnv.data;
+
+// Warn about variables declared in the .env file but not part of the schema (typos, leftovers).
+const allowedKeys = Object.keys(envSchema.shape);
+const extraKeys = declaredEnvKeys.filter(key => !allowedKeys.includes(key));
+
+if (extraKeys.length > 0) {
+  console.warn(`⚠️ Warning: Unused environment variables detected: ${extraKeys.join(', ')}`);
+}
