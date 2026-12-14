@@ -14,8 +14,8 @@
 
 import { PrismaPg } from '@prisma/adapter-pg';
 
-import { PrismaClient } from '../src/generated/prisma/client';
-import { BCRYPT_SALT_ROUNDS, SEAT_MATRIX } from '../src/constants/config.constants';
+import { PrismaClient } from '../src/generated/prisma/client.js';
+import { BCRYPT_SALT_ROUNDS, SEAT_MATRIX } from '../src/constants/config.constants.js';
 
 // The same driver adapter the app uses (see src/config/prisma.config.ts).
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL as string });

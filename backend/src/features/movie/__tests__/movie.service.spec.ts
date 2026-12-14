@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ERROR, SUCCESS } from '../../../constants/messages';
-import { MovieRepository } from '../repositories/movie.repository';
+import { ERROR, SUCCESS } from '../../../constants/messages.js';
+import { MovieRepository } from '../repositories/movie.repository.js';
 import {
   createMovieSchema,
   listMovieSeatsQuerySchema,
   updateMovieSchema,
-} from '../schemas/movie.schema';
-import { MovieService } from '../services/movie.service';
+} from '../schemas/movie.schema.js';
+import { MovieService } from '../services/movie.service.js';
 
 const buildMovie = (overrides: Record<string, unknown> = {}) => ({
   id: 'movie-1',

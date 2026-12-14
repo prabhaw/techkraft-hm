@@ -1,12 +1,12 @@
 import { Router } from 'express';
 
-import { PrismaService } from '../../../config/prisma.config';
-import { registerRateLimiter } from '../../../middleware/security.middleware';
-import { validateQuery, validateRequest } from '../../../middleware/validation.middleware';
-import { UserController } from '../controllers/user.controller';
-import { UserRepository } from '../repositories/user.repository';
-import { emailQuerySchema, registerSchema } from '../schemas/user.schema';
-import { UserService } from '../services/user.service';
+import { PrismaService } from '../../../config/prisma.config.js';
+import { registerRateLimiter } from '../../../middleware/security.middleware.js';
+import { validateQuery, validateRequest } from '../../../middleware/validation.middleware.js';
+import { UserController } from '../controllers/user.controller.js';
+import { UserRepository } from '../repositories/user.repository.js';
+import { emailQuerySchema, registerSchema } from '../schemas/user.schema.js';
+import { UserService } from '../services/user.service.js';
 
 /**
  * User routes

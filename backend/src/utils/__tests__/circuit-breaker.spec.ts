@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CircuitBreaker } from '../circuit-breaker';
+import { CircuitBreaker } from '../circuit-breaker.js';
 
 describe('CircuitBreaker', () => {
   it('stays closed until the failure threshold is reached', () => {

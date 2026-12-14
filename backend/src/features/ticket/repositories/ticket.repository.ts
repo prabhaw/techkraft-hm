@@ -1,11 +1,11 @@
-import { IDEMPOTENCY_STATUS, TICKET_BOOKING } from '../../../constants/config.constants';
-import { Prisma, PrismaClient } from '../../../generated/prisma/client';
+import { IDEMPOTENCY_STATUS, TICKET_BOOKING } from '../../../constants/config.constants.js';
+import { Prisma, PrismaClient } from '../../../generated/prisma/client.js';
 import {
   CreatedTicketRow,
   CreateTicketsParams,
   IdempotencyRecordRow,
   SeatForBooking,
-} from '../types/ticket.types';
+} from '../types/ticket.types.js';
 
 // Fields returned for every ticket query, with the movie name and seat
 // coordinates joined in so the client does not need follow-up requests.

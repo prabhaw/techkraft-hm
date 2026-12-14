@@ -4,7 +4,7 @@ import { Request, Response } from 'express';
 import { ensureDir } from 'fs-extra'; // Optional: to ensure log directory exists
 import { join } from 'path';
 import pino, { Logger } from 'pino';
-import pinoHttp from 'pino-http';
+import { pinoHttp } from 'pino-http';
 
 import { env } from '../config/env-config.js';
 

@@ -1,0 +1,1205 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "TechKraft Backend API",
+    "version": "2.1.0",
+    "description": "Express + TypeScript + Prisma + PostgreSQL API for users, movies and ticket booking.\n\n**Conventions**\n- Every JSON response uses the unified envelope `{ success, message, data?, error? }` (see `ApiResponse`).\n- There is **no authentication**. User-scoped operations identify the user by email: `email` in the booking body, an `email` query parameter elsewhere.\n- Request bodies and query parameters are validated with Zod; validation failures return `400` with `error: [{ path, message }]`.\n- All routes are rate limited (global limiter; tighter limiter on register).\n- **Ticket booking** is all-or-nothing for one or more seats and is protected against double-booking by per-seat Redis locks + an idempotency key, backed by a Postgres unique constraint on `(seatId, date)`. Reuse an `Idempotency-Key` with the same payload to safely retry.",
+    "contact": {
+      "name": "TechKraft"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:{port}",
+      "description": "Local development",
+      "variables": {
+        "port": {
+          "default": "4000",
+          "description": "PORT environment variable"
+        }
+      }
+    }
+  ],
+  "tags": [
+    { "name": "Health", "description": "Service liveness endpoints" },
+    { "name": "Users", "description": "Registration and profile" },
+    {
+      "name": "Movies",
+      "description": "Movie catalogue. All endpoints are public."
+    },
+    {
+      "name": "Tickets",
+      "description": "Seat booking with Redis locking and idempotency. One or more seats can be booked at once, all-or-nothing. The user is identified by email."
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "tags": ["Health"],
+        "operationId": "getRoot",
+        "summary": "Root health check",
+        "responses": {
+          "200": {
+            "description": "Service is up",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" },
+                "example": { "success": true, "message": "ok" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/heartbeat": {
+      "get": {
+        "tags": ["Health"],
+        "operationId": "getHeartbeat",
+        "summary": "Heartbeat (plain text)",
+        "responses": {
+          "200": {
+            "description": "Service is alive",
+            "content": {
+              "text/plain": {
+                "schema": { "type": "string" },
+                "example": "ok"
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/users": {
+      "get": {
+        "tags": ["Users"],
+        "operationId": "getUserHeartbeat",
+        "summary": "User feature heartbeat",
+        "responses": {
+          "200": {
+            "description": "User feature is up",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" },
+                "example": { "success": true, "message": "Ok, From user" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/users/register": {
+      "post": {
+        "tags": ["Users"],
+        "operationId": "registerUser",
+        "summary": "Register a new user",
+        "description": "Creates a user and returns the created profile. Rate limited (register limiter: 10 attempts / 15 minutes).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" },
+              "example": { "email": "john.doe@example.com", "firstName": "John" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Registered; `data` is the created user",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserProfileResponse" },
+                "example": {
+                  "success": true,
+                  "message": "Registration successful",
+                  "data": {
+                    "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                    "firstName": "John",
+                    "lastName": null,
+                    "email": "john.doe@example.com"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed, or a user with this email already exists",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "examples": {
+                  "duplicateEmail": {
+                    "summary": "Email already registered",
+                    "value": {
+                      "success": false,
+                      "message": "User already exists with the provided Email"
+                    }
+                  },
+                  "validation": {
+                    "summary": "Validation error",
+                    "value": {
+                      "success": false,
+                      "message": "Validation error",
+                      "error": [{ "path": "email", "message": "Invalid email format" }]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/users/profile": {
+      "get": {
+        "tags": ["Users"],
+        "operationId": "getUserProfile",
+        "summary": "Get a user's profile by email",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "query",
+            "required": true,
+            "description": "Email of the user",
+            "schema": { "type": "string", "format": "email" },
+            "example": "john.doe@example.com"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserProfileResponse" },
+                "example": {
+                  "success": true,
+                  "message": "User Found",
+                  "data": {
+                    "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                    "firstName": "John",
+                    "lastName": "Doe",
+                    "email": "john.doe@example.com"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": {
+            "description": "No user exists with this email",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": { "success": false, "message": "User not found" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/movies": {
+      "get": {
+        "tags": ["Movies"],
+        "operationId": "listMovies",
+        "summary": "List movies",
+        "description": "Returns movies newest first, each with seat and ticket counts.",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive substring match on the movie name",
+            "schema": { "type": "string" },
+            "example": "man"
+          },
+          {
+            "name": "currentActive",
+            "in": "query",
+            "required": false,
+            "description": "Filter to currently active (`true`) or inactive (`false`) movies",
+            "schema": { "type": "boolean" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Movie list",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MovieListResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["Movies"],
+        "operationId": "createMovie",
+        "summary": "Create a movie",
+        "description": "Creates the movie together with its 10x6 seat matrix (60 seats).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateMovieRequest" },
+              "example": { "name": "Man", "start": "2026-01-01", "currentActive": true }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Movie created (with its generated seat matrix)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": {
+            "description": "A movie with this name already exists",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": {
+                  "success": false,
+                  "message": "Movie already exists with the provided name"
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/movies/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Movie id (UUID)",
+          "schema": { "type": "string", "format": "uuid" }
+        }
+      ],
+      "get": {
+        "tags": ["Movies"],
+        "operationId": "getMovieById",
+        "summary": "Get one movie",
+        "responses": {
+          "200": {
+            "description": "The movie, including seat/ticket counts",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "patch": {
+        "tags": ["Movies"],
+        "operationId": "updateMovie",
+        "summary": "Partially update a movie",
+        "description": "At least one field must be provided.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateMovieRequest" },
+              "example": { "currentActive": false }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated movie",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "409": {
+            "description": "Another movie already has this name",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": {
+                  "success": false,
+                  "message": "Movie already exists with the provided name"
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "delete": {
+        "tags": ["Movies"],
+        "operationId": "deleteMovie",
+        "summary": "Delete a movie",
+        "description": "A movie that already has tickets cannot be deleted.",
+        "responses": {
+          "200": {
+            "description": "Movie deleted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MovieResponse" }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "409": {
+            "description": "Movie has tickets and cannot be deleted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": {
+                  "success": false,
+                  "message": "Movie has tickets and cannot be deleted"
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/movies/{id}/seats": {
+      "get": {
+        "tags": ["Movies"],
+        "operationId": "listMovieSeats",
+        "summary": "List a movie's seats",
+        "description": "Returns the movie's seat matrix (10 rows x 6 columns), ordered by row then column. When `date` is given, each seat also says whether it is already booked for that showtime; use the same date value you will send when booking.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Movie id (UUID)",
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "description": "Showtime to check availability for (ISO date-time)",
+            "schema": { "type": "string", "format": "date-time" },
+            "example": "2026-01-01T18:00:00.000Z"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The movie's seats",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SeatListResponse" },
+                "example": {
+                  "success": true,
+                  "message": "Seats found",
+                  "data": [
+                    {
+                      "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                      "row": 1,
+                      "col": 1,
+                      "booked": false
+                    },
+                    {
+                      "id": "c9bf9e57-1685-4c89-bafb-ff5af8bebe75",
+                      "row": 1,
+                      "col": 2,
+                      "booked": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/MovieNotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/tickets": {
+      "post": {
+        "tags": ["Tickets"],
+        "operationId": "bookTicket",
+        "summary": "Book one or more seats for a showtime",
+        "description": "Books one or more seats for the user identified by `email` in the body.\n\nSend `seatIds` with one to ten seats, or the legacy single `seatId` — not both. The booking is **all-or-nothing**: if any seat is unavailable, none is booked and the `409` response lists the conflicting seats in `error.conflictingSeatIds`. `data` is an array of tickets for `seatIds` requests and a single ticket for `seatId` requests.\n\n**Concurrency & idempotency**\n- The `Idempotency-Key` header is **required**. A retry with the same key and body returns the original tickets (`200` + `X-Idempotent-Replay: true`) instead of creating duplicates; the same key with a different body is a `409`.\n- Redis locks per seat+showtime, acquired in a stable order, ensure two users racing for overlapping seats cannot both succeed; the loser receives `409`.\n- A Postgres unique constraint on `(seatId, date)` is the final guard against double-booking, and every seat of a booking is created in a single transaction.\n\nTry sending the same request twice concurrently, or overlapping seats from two users, to observe exactly one `201`.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Client-generated unique key for this booking attempt (e.g. a UUID). Reuse the same key to safely retry.",
+            "schema": { "type": "string" },
+            "example": "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BookTicketRequest" },
+              "examples": {
+                "severalSeats": {
+                  "summary": "Book several seats at once",
+                  "value": {
+                    "email": "john.doe@example.com",
+                    "movieId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                    "seatIds": [
+                      "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                      "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                    ],
+                    "date": "2026-01-01T18:00:00.000Z"
+                  }
+                },
+                "singleSeat": {
+                  "summary": "Book one seat (legacy shape)",
+                  "value": {
+                    "email": "john.doe@example.com",
+                    "movieId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+                    "seatId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                    "date": "2026-01-01T18:00:00.000Z"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "New booking created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BookTicketResponse" }
+              }
+            }
+          },
+          "200": {
+            "description": "Idempotent replay — this exact request already completed; the original tickets are returned",
+            "headers": {
+              "X-Idempotent-Replay": {
+                "description": "Present (`true`) when the stored result of an earlier identical request is returned",
+                "schema": { "type": "string", "enum": ["true"] }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BookTicketResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed, or the `Idempotency-Key` header is missing",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "examples": {
+                  "missingKey": {
+                    "summary": "Missing Idempotency-Key header",
+                    "value": {
+                      "success": false,
+                      "message": "Idempotency-Key header is required"
+                    }
+                  },
+                  "validation": {
+                    "summary": "No seats provided",
+                    "value": {
+                      "success": false,
+                      "message": "Validation error",
+                      "error": [{ "path": "seatIds", "message": "seatId or seatIds is required" }]
+                    }
+                  },
+                  "bothSeatFields": {
+                    "summary": "Both seatId and seatIds provided",
+                    "value": {
+                      "success": false,
+                      "message": "Validation error",
+                      "error": [
+                        {
+                          "path": "seatIds",
+                          "message": "Provide either seatId or seatIds, not both"
+                        }
+                      ]
+                    }
+                  },
+                  "duplicateSeats": {
+                    "summary": "Duplicate seat ids",
+                    "value": {
+                      "success": false,
+                      "message": "Validation error",
+                      "error": [
+                        { "path": "seatIds", "message": "seatIds must not contain duplicates" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A seat does not exist, does not belong to the given movie, or no user exists with the given email",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "examples": {
+                  "seatNotFound": {
+                    "summary": "Unknown seat",
+                    "value": {
+                      "success": false,
+                      "message": "Seat not found for this movie"
+                    }
+                  },
+                  "userNotFound": {
+                    "summary": "Unknown email",
+                    "value": {
+                      "success": false,
+                      "message": "User not found"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A seat is already booked for this showtime (nothing is booked), the movie is not active, the idempotency key was reused with a different payload, or an identical booking is still in progress. `error.conflictingSeatIds` lists the blocking seats when they are known; `error` is omitted otherwise.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "examples": {
+                  "seatTaken": {
+                    "summary": "Seat already booked (lost the race)",
+                    "value": {
+                      "success": false,
+                      "message": "One or more seats are already booked for this showtime",
+                      "error": {
+                        "conflictingSeatIds": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"]
+                      }
+                    }
+                  },
+                  "singleSeatTaken": {
+                    "summary": "Seat already booked (single-seat request)",
+                    "value": {
+                      "success": false,
+                      "message": "Seat is already booked for this showtime",
+                      "error": {
+                        "conflictingSeatIds": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"]
+                      }
+                    }
+                  },
+                  "keyConflict": {
+                    "summary": "Idempotency-Key reused with a different body",
+                    "value": {
+                      "success": false,
+                      "message": "Idempotency-Key was already used with a different payload"
+                    }
+                  },
+                  "inProgress": {
+                    "summary": "Same Idempotency-Key still being processed",
+                    "value": {
+                      "success": false,
+                      "message": "A booking with this Idempotency-Key is already in progress"
+                    }
+                  },
+                  "inactive": {
+                    "summary": "Movie not bookable",
+                    "value": {
+                      "success": false,
+                      "message": "Movie is not active for booking"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/tickets/mine": {
+      "get": {
+        "tags": ["Tickets"],
+        "operationId": "getMyTickets",
+        "summary": "List a user's tickets",
+        "description": "Returns the tickets of the user identified by `email`, in showtime order.",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "query",
+            "required": true,
+            "description": "Email of the user",
+            "schema": { "type": "string", "format": "email" },
+            "example": "john.doe@example.com"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user's tickets",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TicketListResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/UserNotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/tickets/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Ticket id (UUID)",
+          "schema": { "type": "string", "format": "uuid" }
+        }
+      ],
+      "get": {
+        "tags": ["Tickets"],
+        "operationId": "getTicketById",
+        "summary": "Get a ticket",
+        "description": "Returns the ticket. The ticket must belong to the user identified by `email`.",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "query",
+            "required": true,
+            "description": "Email of the user",
+            "schema": { "type": "string", "format": "email" },
+            "example": "john.doe@example.com"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ticket",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TicketResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/TicketForbidden" },
+          "404": { "$ref": "#/components/responses/TicketNotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "delete": {
+        "tags": ["Tickets"],
+        "operationId": "cancelTicket",
+        "summary": "Cancel a ticket",
+        "description": "Deletes the ticket, freeing the seat for that showtime. The ticket must belong to the user identified by `email`.",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "query",
+            "required": true,
+            "description": "Email of the user",
+            "schema": { "type": "string", "format": "email" },
+            "example": "john.doe@example.com"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ticket cancelled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TicketResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/TicketForbidden" },
+          "404": { "$ref": "#/components/responses/TicketNotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "MovieId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Movie id (UUID)",
+        "schema": { "type": "string", "format": "uuid" }
+      },
+      "TicketId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Ticket id (UUID)",
+        "schema": { "type": "string", "format": "uuid" }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Validation failed (Zod) or malformed JSON",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+            "examples": {
+              "validation": {
+                "summary": "Validation error",
+                "value": {
+                  "success": false,
+                  "message": "Validation error",
+                  "error": [{ "path": "name", "message": "Movie name is required" }]
+                }
+              },
+              "invalidJson": {
+                "summary": "Malformed JSON body",
+                "value": { "success": false, "message": "Invalid JSON" }
+              }
+            }
+          }
+        }
+      },
+      "UserNotFound": {
+        "description": "No user exists with the given email",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+            "example": { "success": false, "message": "User not found" }
+          }
+        }
+      },
+      "TicketForbidden": {
+        "description": "The ticket belongs to a different user than the given email",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+            "example": { "success": false, "message": "You do not own this ticket" }
+          }
+        }
+      },
+      "MovieNotFound": {
+        "description": "No movie with this id",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+            "example": { "success": false, "message": "Movie not found" }
+          }
+        }
+      },
+      "TicketNotFound": {
+        "description": "No ticket with this id, or no user exists with the given email",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+            "examples": {
+              "ticketNotFound": {
+                "summary": "Unknown ticket",
+                "value": { "success": false, "message": "Ticket not found" }
+              },
+              "userNotFound": {
+                "summary": "Unknown email",
+                "value": { "success": false, "message": "User not found" }
+              }
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "Rate limit exceeded (global: 100 requests / 15 minutes per IP; register: 10 / 15 minutes)",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+            "example": {
+              "success": false,
+              "message": "Too many attempts, please try again later"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unhandled server error",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+            "example": { "success": false, "message": "Internal server error" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiResponse": {
+        "type": "object",
+        "required": ["success", "message"],
+        "description": "Unified response envelope returned by every JSON endpoint.",
+        "properties": {
+          "success": { "type": "boolean", "description": "Whether the request succeeded" },
+          "message": { "type": "string", "description": "Human-readable outcome message" },
+          "data": {
+            "nullable": true,
+            "description": "Payload on success. Omitted on failures — the envelope never carries `null` values."
+          },
+          "error": {
+            "nullable": true,
+            "description": "Validation issues (`400` responses) as a list of `{ path, message }`, or the conflicting seats (`409` booking responses) as `{ conflictingSeatIds }`. Omitted when there is no detail."
+          }
+        }
+      },
+      "ErrorResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [false] },
+              "error": {
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/ValidationIssue" }
+                  },
+                  { "$ref": "#/components/schemas/SeatConflict" },
+                  { "type": "string" }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SeatConflict": {
+        "type": "object",
+        "description": "Returned with `409` when some of the requested seats cannot be booked; none of them is.",
+        "required": ["conflictingSeatIds"],
+        "properties": {
+          "conflictingSeatIds": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" },
+            "description": "Seats that are already booked or are being booked by another request"
+          }
+        }
+      },
+      "ValidationIssue": {
+        "type": "object",
+        "required": ["path", "message"],
+        "properties": {
+          "path": { "type": "string", "example": "email" },
+          "message": { "type": "string", "example": "Invalid email format" }
+        }
+      },
+      "MessageResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] }
+            }
+          }
+        ]
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["email", "firstName"],
+        "properties": {
+          "email": { "type": "string", "format": "email", "example": "john.doe@example.com" },
+          "firstName": {
+            "type": "string",
+            "minLength": 2,
+            "description": "At least 2 characters",
+            "example": "John"
+          }
+        }
+      },
+      "UserProfile": {
+        "type": "object",
+        "required": ["id", "email"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "firstName": { "type": "string", "nullable": true },
+          "lastName": { "type": "string", "nullable": true },
+          "email": { "type": "string", "format": "email" }
+        }
+      },
+      "UserProfileResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": { "$ref": "#/components/schemas/UserProfile" }
+            }
+          }
+        ]
+      },
+      "Movie": {
+        "type": "object",
+        "required": ["id", "name", "currentActive", "createdAt", "updatedAt", "_count"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string", "example": "Man" },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Release/start date",
+            "example": "2026-01-01T00:00:00.000Z"
+          },
+          "currentActive": { "type": "boolean", "example": true },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "_count": { "$ref": "#/components/schemas/MovieCounts" }
+        }
+      },
+      "MovieCounts": {
+        "type": "object",
+        "required": ["seat", "tickets"],
+        "properties": {
+          "seat": {
+            "type": "integer",
+            "description": "Number of seats (60 for a full 10x6 matrix)",
+            "example": 60
+          },
+          "tickets": { "type": "integer", "example": 3 }
+        }
+      },
+      "MovieResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": { "$ref": "#/components/schemas/Movie" }
+            }
+          }
+        ]
+      },
+      "MovieListResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/Movie" }
+              }
+            }
+          }
+        ]
+      },
+      "CreateMovieRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "description": "Unique movie name (trimmed)",
+            "example": "Man"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "Release/start date (ISO date string)",
+            "example": "2026-01-01"
+          },
+          "currentActive": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether the movie is open for booking",
+            "example": true
+          }
+        }
+      },
+      "UpdateMovieRequest": {
+        "type": "object",
+        "description": "All fields optional, but at least one must be provided.",
+        "minProperties": 1,
+        "properties": {
+          "name": { "type": "string", "minLength": 2, "example": "Logic On" },
+          "start": { "type": "string", "format": "date", "example": "2026-02-01" },
+          "currentActive": { "type": "boolean", "example": false }
+        }
+      },
+      "Seat": {
+        "type": "object",
+        "required": ["id", "row", "col"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "row": { "type": "integer", "minimum": 1, "maximum": 10, "example": 1 },
+          "col": { "type": "integer", "minimum": 1, "maximum": 6, "example": 1 },
+          "booked": {
+            "type": "boolean",
+            "description": "Whether the seat already has a ticket for the requested showtime. Present only when the `date` query parameter was supplied.",
+            "example": false
+          }
+        }
+      },
+      "SeatListResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/Seat" }
+              }
+            }
+          }
+        ]
+      },
+      "BookTicketRequest": {
+        "type": "object",
+        "description": "Seats are sent either as `seatIds` (one or more, booked all-or-nothing) or as the legacy single `seatId` — exactly one of the two.",
+        "required": ["email", "movieId", "date"],
+        "anyOf": [{ "required": ["seatId"] }, { "required": ["seatIds"] }],
+        "not": { "required": ["seatId", "seatIds"] },
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Email of the user the tickets are booked for",
+            "example": "john.doe@example.com"
+          },
+          "movieId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Movie the seats belong to"
+          },
+          "seatId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Single seat (from the movie's seat arrangement) to book. Legacy shape — the response `data` is a single ticket."
+          },
+          "seatIds": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" },
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "description": "Seats (from the movie's seat arrangement) to book together, all-or-nothing. The response `data` is an array of tickets in the same order."
+          },
+          "date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Showtime to book the seats for",
+            "example": "2026-01-01T18:00:00.000Z"
+          }
+        }
+      },
+      "Ticket": {
+        "type": "object",
+        "required": ["id", "date", "createdAt", "updatedAt", "userId", "movieId", "seatId"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Showtime",
+            "example": "2026-01-01T18:00:00.000Z"
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "userId": { "type": "string", "format": "uuid" },
+          "movieId": { "type": "string", "format": "uuid" },
+          "seatId": { "type": "string", "format": "uuid" },
+          "movie": {
+            "nullable": true,
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "type": "string", "example": "Man" } }
+          },
+          "seat": {
+            "nullable": true,
+            "type": "object",
+            "required": ["row", "col"],
+            "properties": {
+              "row": { "type": "integer", "minimum": 1, "maximum": 10, "example": 1 },
+              "col": { "type": "integer", "minimum": 1, "maximum": 6, "example": 1 }
+            }
+          }
+        }
+      },
+      "TicketResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "oneOf": [
+                  { "$ref": "#/components/schemas/Ticket" },
+                  { "type": "object", "nullable": true }
+                ],
+                "description": "The ticket"
+              }
+            }
+          }
+        ]
+      },
+      "BookTicketResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": {
+                "oneOf": [
+                  { "type": "array", "items": { "$ref": "#/components/schemas/Ticket" } },
+                  { "$ref": "#/components/schemas/Ticket" }
+                ],
+                "description": "An array of tickets for `seatIds` requests, or a single ticket for `seatId` requests"
+              }
+            }
+          }
+        ]
+      },
+      "TicketListResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ApiResponse" },
+          {
+            "type": "object",
+            "properties": {
+              "success": { "type": "boolean", "enum": [true] },
+              "data": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/Ticket" }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

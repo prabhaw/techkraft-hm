@@ -1,12 +1,12 @@
 import { Router } from 'express';
 
-import { PrismaService } from '../../../config/prisma.config';
-import { RedisService } from '../../../config/redis.config';
-import { validateQuery, validateRequest } from '../../../middleware/validation.middleware';
-import { TicketController } from '../controllers/ticket.controller';
-import { TicketRepository } from '../repositories/ticket.repository';
-import { bookTicketSchema, emailQuerySchema } from '../schemas/ticket.schema';
-import { TicketService } from '../services/ticket.service';
+import { PrismaService } from '../../../config/prisma.config.js';
+import { RedisService } from '../../../config/redis.config.js';
+import { validateQuery, validateRequest } from '../../../middleware/validation.middleware.js';
+import { TicketController } from '../controllers/ticket.controller.js';
+import { TicketRepository } from '../repositories/ticket.repository.js';
+import { bookTicketSchema, emailQuerySchema } from '../schemas/ticket.schema.js';
+import { TicketService } from '../services/ticket.service.js';
 
 /**
  * Ticket routes

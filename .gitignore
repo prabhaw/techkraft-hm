@@ -3,6 +3,8 @@ frontend/node_modules/
 node_modules/
 backend/dist/
 backend/src/generated/
+
+
 .DS_Store
 
 # IDE - VSCode

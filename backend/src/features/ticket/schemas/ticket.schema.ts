@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { TICKET_BOOKING } from '../../../constants/config.constants';
+import { TICKET_BOOKING } from '../../../constants/config.constants.js';
 
 // Book-ticket schema. There is no authentication — the booking user is
 // identified by the `email` supplied in the body.

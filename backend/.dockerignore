@@ -1,0 +1,21 @@
+# Host-built artifacts. node_modules in particular must never be copied: it
+# holds host-platform binaries and would overwrite the container's install.
+node_modules
+dist
+coverage
+
+# Regenerated inside the image by the `postinstall: prisma generate` hook.
+src/generated
+src/logs
+
+# Secrets — injected at runtime by compose (`env_file: ./backend/.env`).
+.env
+.env.*
+
+.git
+.gitignore
+.husky
+.vscode
+.idea
+.DS_Store
+*.log

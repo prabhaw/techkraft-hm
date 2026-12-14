@@ -1,7 +1,7 @@
-import Redis, { RedisOptions } from 'ioredis';
+import { Redis, RedisOptions } from 'ioredis';
 
-import { TICKET_BOOKING } from '../constants/config.constants';
-import { env } from './env-config';
+import { TICKET_BOOKING } from '../constants/config.constants.js';
+import { env } from './env-config.js';
 
 /**
  * Redis client configuration

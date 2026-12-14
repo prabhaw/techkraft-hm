@@ -1,15 +1,15 @@
 import { unifiedResponse } from 'uni-response';
 
-import { SEAT_MATRIX } from '../../../constants/config.constants';
-import { ERROR, SUCCESS } from '../../../constants/messages';
-import { MovieRepository } from '../repositories/movie.repository';
+import { SEAT_MATRIX } from '../../../constants/config.constants.js';
+import { ERROR, SUCCESS } from '../../../constants/messages.js';
+import { MovieRepository } from '../repositories/movie.repository.js';
 import {
   CreateMovieInputTypes,
   MovieListQueryTypes,
   MovieSeatsQueryTypes,
   SeatInputTypes,
   UpdateMovieInputTypes,
-} from '../types/movie.types';
+} from '../types/movie.types.js';
 
 export class MovieService {
   constructor(private readonly movieRepository: MovieRepository) {}

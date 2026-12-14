@@ -1,11 +1,11 @@
-import { Prisma, PrismaClient } from '../../../generated/prisma/client';
+import { Prisma, PrismaClient } from '../../../generated/prisma/client.js';
 import {
   CreateMovieInputTypes,
   MovieListQueryTypes,
   SeatInputTypes,
   SeatTypes,
   UpdateMovieInputTypes,
-} from '../types/movie.types';
+} from '../types/movie.types.js';
 
 // Fields returned for every movie query, including seat/ticket counts so the
 // client can show occupancy without a second request.
