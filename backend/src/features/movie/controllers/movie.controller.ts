@@ -1,14 +1,14 @@
 import { NextFunction, Request, Response } from 'express';
 import { unifiedResponse } from 'uni-response';
 
-import { ERROR } from '../../../constants/messages';
-import { listMovieSeatsQuerySchema } from '../schemas/movie.schema';
-import { MovieService } from '../services/movie.service';
+import { ERROR } from '../../../constants/messages.js';
+import { listMovieSeatsQuerySchema } from '../schemas/movie.schema.js';
+import { MovieService } from '../services/movie.service.js';
 import {
   CreateMovieInputTypes,
   MovieListQueryTypes,
   UpdateMovieInputTypes,
-} from '../types/movie.types';
+} from '../types/movie.types.js';
 
 /**
  * Map a failed service result to the right HTTP status:

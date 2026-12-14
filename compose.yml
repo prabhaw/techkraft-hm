@@ -1,0 +1,145 @@
+# Run everything from the repository root:  docker compose up --build
+
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: app
+    image: techkraft-api
+    container_name: techkraft-api
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      PORT: ${PORT}
+      # Container hostnames override the localhost URLs in backend/.env.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      SHADOW_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db_shadow:5432/${POSTGRES_SHADOW_DB}
+      REDIS_URL: redis://redis:6379
+      # Must contain the origin the browser uses for the frontend.
+      WHITE_LIST_URLS: ${WHITE_LIST_URLS}
+    ports:
+      - '${API_PORT}:${PORT}'
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:${PORT}/heartbeat || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - techkraft
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: techkraft-frontend
+    container_name: techkraft-frontend
+    restart: unless-stopped
+    env_file:
+      - ./frontend/.env
+    ports:
+      - '3000:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - techkraft
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: migration
+    image: techkraft-migrate
+    container_name: techkraft-migrate
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      SHADOW_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db_shadow:5432/${POSTGRES_SHADOW_DB}
+    command: ['pnpm', 'run', 'db:migrate']
+    depends_on:
+      db:
+        condition: service_healthy
+      db_shadow:
+        condition: service_healthy
+    networks:
+      - techkraft
+    restart: 'no'
+
+  db:
+    image: postgres:16-alpine
+    container_name: techkraft-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_INITDB_ARGS: '--locale=C --encoding=UTF8'
+    ports:
+      - '${DB_PORT}:5432'
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - techkraft
+
+  db_shadow:
+    image: postgres:16-alpine
+    container_name: techkraft-db-shadow
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_SHADOW_DB}
+    volumes:
+      - db_shadow_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_SHADOW_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - techkraft
+
+  redis:
+    image: redis:7-alpine
+    container_name: techkraft-redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '${REDIS_PORT}:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - techkraft
+
+volumes:
+  db_data:
+  db_shadow_data:
+  redis_data:
+
+networks:
+  techkraft:
+    driver: bridge

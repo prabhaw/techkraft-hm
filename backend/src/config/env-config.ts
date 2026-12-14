@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import fs from 'fs';
 
-import { envSchema, EnvVars } from './env-schema';
+import { envSchema, EnvVars } from './env-schema.js';
 
 // NOTE: this module intentionally uses `console` rather than the Pino logger — it runs
 // before env vars (including LOG_LEVEL/NODE_ENV, which the logger itself is configured

@@ -1,11 +1,11 @@
 import { Router } from 'express';
 
-import { PrismaService } from '../../../config/prisma.config';
-import { validateRequest } from '../../../middleware/validation.middleware';
-import { MovieController } from '../controllers/movie.controller';
-import { MovieRepository } from '../repositories/movie.repository';
-import { createMovieSchema, updateMovieSchema } from '../schemas/movie.schema';
-import { MovieService } from '../services/movie.service';
+import { PrismaService } from '../../../config/prisma.config.js';
+import { validateRequest } from '../../../middleware/validation.middleware.js';
+import { MovieController } from '../controllers/movie.controller.js';
+import { MovieRepository } from '../repositories/movie.repository.js';
+import { createMovieSchema, updateMovieSchema } from '../schemas/movie.schema.js';
+import { MovieService } from '../services/movie.service.js';
 
 /**
  * Movie routes

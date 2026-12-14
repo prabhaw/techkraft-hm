@@ -1,10 +1,10 @@
 import { Server as HttpServer } from 'http';
 
-import { app } from './app';
-import { env } from './config/env-config';
-import { PrismaService } from './config/prisma.config';
-import { RedisService } from './config/redis.config';
-import { logger } from './middleware/pino-logger';
+import { app } from './app.js';
+import { env } from './config/env-config.js';
+import { PrismaService } from './config/prisma.config.js';
+import { RedisService } from './config/redis.config.js';
+import { logger } from './middleware/pino-logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10000;
 

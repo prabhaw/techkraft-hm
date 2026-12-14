@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import type Redis from 'ioredis';
+import type { Redis } from 'ioredis';
 import { unifiedResponse } from 'uni-response';
 
-import { IDEMPOTENCY_STATUS, TICKET_BOOKING } from '../../../constants/config.constants';
-import { ERROR, SUCCESS } from '../../../constants/messages';
-import { Prisma } from '../../../generated/prisma/client';
-import { CircuitBreaker } from '../../../utils/circuit-breaker';
-import { ClaimLostError, TicketRepository } from '../repositories/ticket.repository';
+import { IDEMPOTENCY_STATUS, TICKET_BOOKING } from '../../../constants/config.constants.js';
+import { ERROR, SUCCESS } from '../../../constants/messages.js';
+import { Prisma } from '../../../generated/prisma/client.js';
+import { CircuitBreaker } from '../../../utils/circuit-breaker.js';
+import { ClaimLostError, TicketRepository } from '../repositories/ticket.repository.js';
 import {
   BookingResult,
   BookTicketInputTypes,
@@ -16,7 +16,7 @@ import {
   IdempotencyRecordRow,
   SeatForBooking,
   TicketRecord,
-} from '../types/ticket.types';
+} from '../types/ticket.types.js';
 
 /**
  * Acquire every requested seat lock, all-or-nothing, in one atomic call.

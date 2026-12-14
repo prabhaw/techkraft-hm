@@ -1,7 +1,12 @@
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "cjs"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  // Pinned so the generated client's relative imports end in `.js` wherever
+  // `prisma generate` runs. Without it the extension is inferred from
+  // tsconfig.json, which is absent during the Docker build's install step, and
+  // the client is emitted with `.ts` imports that Node cannot resolve.
+  importFileExtension = "js"
 }
 
 datasource db {

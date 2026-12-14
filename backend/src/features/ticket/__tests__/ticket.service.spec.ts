@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 
-import type Redis from 'ioredis';
+import type { Redis } from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { IDEMPOTENCY_STATUS, TICKET_BOOKING } from '../../../constants/config.constants';
-import { ERROR, SUCCESS } from '../../../constants/messages';
-import { Prisma, PrismaClient } from '../../../generated/prisma/client';
-import { ClaimLostError, TicketRepository } from '../repositories/ticket.repository';
-import { bookTicketSchema } from '../schemas/ticket.schema';
-import { TicketService } from '../services/ticket.service';
+import { IDEMPOTENCY_STATUS, TICKET_BOOKING } from '../../../constants/config.constants.js';
+import { ERROR, SUCCESS } from '../../../constants/messages.js';
+import { Prisma, PrismaClient } from '../../../generated/prisma/client.js';
+import { ClaimLostError, TicketRepository } from '../repositories/ticket.repository.js';
+import { bookTicketSchema } from '../schemas/ticket.schema.js';
+import { TicketService } from '../services/ticket.service.js';
 import {
   BookTicketInputTypes,
   CreatedTicketRow,
@@ -16,7 +16,7 @@ import {
   IdempotencyRecordRow,
   SeatForBooking,
   TicketRecord,
-} from '../types/ticket.types';
+} from '../types/ticket.types.js';
 
 const DATE = new Date('2026-01-01T18:00:00.000Z');
 const DATE_ISO = DATE.toISOString();

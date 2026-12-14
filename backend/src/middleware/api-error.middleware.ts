@@ -1,8 +1,8 @@
 import { ErrorRequestHandler, NextFunction, Request, Response } from 'express';
 import { unifiedResponse } from 'uni-response';
 
-import { ERROR } from '../constants/messages';
-import { Prisma } from '../generated/prisma/client';
+import { ERROR } from '../constants/messages.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 const checkContentType = (req: Request, res: Response, next: NextFunction) => {
   const contentType = req.get('Content-Type');

@@ -1,8 +1,8 @@
 import { unifiedResponse } from 'uni-response';
 
-import { ERROR, SUCCESS } from '../../../constants/messages';
-import { UserRepository } from '../repositories/user.repository';
-import { RegisterInputTypes } from '../types/user.types';
+import { ERROR, SUCCESS } from '../../../constants/messages.js';
+import { UserRepository } from '../repositories/user.repository.js';
+import { RegisterInputTypes } from '../types/user.types.js';
 
 export class UserService {
   constructor(private readonly userRepository: UserRepository) {}

@@ -1,8 +1,8 @@
 import { Router } from 'express';
 
-import movieRoutes from './features/movie/routes/movie.routes';
-import ticketRoutes from './features/ticket/routes/ticket.routes';
-import userRoutes from './features/user/routes/user.routes';
+import movieRoutes from './features/movie/routes/movie.routes.js';
+import ticketRoutes from './features/ticket/routes/ticket.routes.js';
+import userRoutes from './features/user/routes/user.routes.js';
 
 /**
  * Application router

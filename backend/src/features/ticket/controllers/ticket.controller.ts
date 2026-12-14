@@ -1,9 +1,9 @@
 import { NextFunction, Request, Response } from 'express';
 import { unifiedResponse } from 'uni-response';
 
-import { ERROR } from '../../../constants/messages';
-import { TicketService } from '../services/ticket.service';
-import { BookTicketInputTypes } from '../types/ticket.types';
+import { ERROR } from '../../../constants/messages.js';
+import { TicketService } from '../services/ticket.service.js';
+import { BookTicketInputTypes } from '../types/ticket.types.js';
 
 /**
  * Map a failed service result to the right HTTP status:

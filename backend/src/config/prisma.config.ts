@@ -1,7 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 
-import { PrismaClient } from '../generated/prisma/client';
-import { env } from './env-config';
+import { PrismaClient } from '../generated/prisma/client.js';
+import { env } from './env-config.js';
 
 export class PrismaService {
   private static instance: PrismaService | null = null;
