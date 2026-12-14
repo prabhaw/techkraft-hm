@@ -4,8 +4,10 @@ import helmet from 'helmet';
 import { unifiedResponse } from 'uni-response';
 
 import { env } from './config/env-config.js';
+import { apiErrorHandler, unmatchedRoutes } from './middleware/api-error.middleware.js';
 import { pinoLogger } from './middleware/pino-logger.js';
 import { rateLimiter } from './middleware/security.middleware.js';
+import appRouter from './router.js';
 
 const app: Application = express();
 
@@ -34,5 +36,14 @@ app.get('/heartbeat', (req: Request, res: Response): void => {
   return;
 });
 
+// API Routes
+app.use('/v1', appRouter);
+
+// Error Handling Middleware (Optional)
+// For prisma error and other error
+app.use(apiErrorHandler);
+
+// Middleware for handling unmatched routes
+app.use(unmatchedRoutes);
 
 export { app };
