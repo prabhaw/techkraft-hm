@@ -11,9 +11,9 @@
   "author": "",
   "license": "ISC",
   "lint-staged": {
-    "*.ts": [
-      "eslint --fix",
-      "prettier --write"
+    "backend/**/*.ts": [
+      "pnpm --dir backend exec eslint --fix",
+      "pnpm --dir backend exec prettier --write"
     ]
   },
   "devEngines": {
